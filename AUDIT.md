@@ -8,14 +8,16 @@ What every remaining file does, what it touches, and what is still wrong with it
 - **Method:** every line of every file below was read. Claims about the built app were checked on the debug
   APK with `aapt2` and by listing its contents. Android lint was run.
 - **Not covered:** behaviour on a phone. This state has been built and unit-tested but not yet installed.
+- **Since the audit:** only build files, the manifest's backup setting and one resource folder name changed
+  (section "Build hardening after the audit"). No Kotlin source line changed.
 
 ## Result in short
 
 - The app declares **no permissions**, has **one activity and one service**, and its APK contains only the
   app's own code and Kotlin's standard library.
 - The sources use no network, process-spawning, class-loading, reflection, WebView or native-code API.
-- **Fourteen defects remain** (table below). All were inherited from upstream or follow from the strip-down,
-  and each has a step in the rebuild that fixes it. None of them lets another app or a file do something the
+- **Thirteen defects remain** of the fourteen found (table below). All were inherited from upstream or follow
+  from the strip-down, and each has a step in the rebuild that fixes it. None of them lets another app or a file do something the
   user did not ask for; the worst outcomes are a wallpaper that stops, a lost selection, or a frozen screen
   while a slow file provider answers.
 
@@ -98,8 +100,33 @@ What was checked in the decoder:
 - Resources hold texts, three colours, a theme based on Android's own dark Material theme, a vector icon and
   the wallpaper description. Nothing executable.
 - `app/build.gradle.kts` has no runtime dependency. `junit:junit:4.13.2` is used for tests only and is not in the APK.
-- The build still uses upstream's toolchain (Gradle 8.7, Android Gradle Plugin 8.5.2, Kotlin 1.9.24, SDK 34).
-  The Gradle download is not pinned by checksum and dependencies are not hash-verified yet.
+- At the audited commit the build still used upstream's toolchain (Gradle 8.7, Android Gradle Plugin 8.5.2,
+  Kotlin 1.9.24, SDK 34), with an unpinned Gradle download and no dependency verification. Both are fixed
+  since; see the next section.
+
+## Build hardening after the audit
+
+Done on 2026-12-11, in the commits after `caf46df`.
+
+| Change | How it was checked |
+| --- | --- |
+| Gradle 9.6.1, Android Gradle Plugin 9.5.3, built-in Kotlin | Clean build, 17 unit tests and lint pass |
+| The Gradle download is pinned by SHA-256 | The value equals the one on gradle.org; so does the checksum of `gradle-wrapper.jar` |
+| Target and compile API 37, minimum API 34 | Read back from the APK |
+| All app data excluded from cloud backup and device transfer | The lint warning about backup is gone |
+| Reproducible release build | Two clean builds gave the same unsigned APK, SHA-256 `98d26197…c3d9ba`, 2.1 MB |
+| Dependency verification by SHA-256 | A clean build passes; with one checksum altered on purpose, the build stopped with "Dependency verification failed" |
+| `scripts/check.sh` | Passes, including the two-build comparison |
+| GitHub Actions workflow | **Not run.** The branch has not been pushed. |
+
+Limits of these checks:
+
+- The checksums in `gradle/verification-metadata.xml` are those of the files as first downloaded on one
+  Windows PC. They prove that later downloads are the same files, not that the first ones were genuine.
+- The list was generated on Windows. The Linux build of `aapt2` was added by hand; a Linux build may still ask
+  for a file that is not listed.
+- The reproducibility check compared two builds on the same PC. A Windows build and a Linux build have not
+  been compared.
 
 ## What the built app contains
 
@@ -112,9 +139,9 @@ Checked on the debug APK of the audited commit:
 | Code packages in the dex files | The app's package, `kotlin.*`, and the annotation classes that come with Kotlin's standard library |
 | Native libraries | None |
 | Size | 0.8 MB (debug); upstream's release APK is 4.9 MB |
-| Lint | No errors; five cosmetic warnings |
+| Lint | No errors; five cosmetic warnings (three after the build hardening: a newer Gradle exists, no monochrome icon, one small text size) |
 
-## Findings still open
+## Findings
 
 "Plan" refers to the project plan's numbering where the finding was already known.
 
@@ -133,4 +160,4 @@ Checked on the debug APK of the audited commit:
 | A11 | The GIF decoder has no limit on frame count or total memory: a canvas of 16 million pixels needs 64 MB, twice that with one disposal mode, and running out of memory is not handled inside it | `GifDecoder` | N5 | Limits and clean failure in the converter. Not reachable in this state. |
 | A12 | The decoder and `readBytes` ship in the app although nothing calls them | `GifDecoder`, `GifFiles` | | Becomes live code again with the converter |
 | A13 | A player that silently stops delivering frames is not noticed | Service | D13 | The progress check after every start |
-| A14 | `app/build.gradle.kts` names a ProGuard rules file that does not exist. Harmless while shrinking is off. | Build | | Build hardening |
+| A14 | **Fixed.** `app/build.gradle.kts` named a ProGuard rules file that does not exist. | Build | | Removed with the reproducible-release change |
