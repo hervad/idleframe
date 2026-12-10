@@ -1,0 +1,136 @@
+# Audit of the stripped-down code
+
+What every remaining file does, what it touches, and what is still wrong with it.
+
+- **Audited state:** branch `hardening`, commit `caf46df` (upstream `v1.3.0` minus speed, Fit, previews,
+  runtime GIF playback, the OpenGL renderer, and AndroidX and Material).
+- **Date:** 2026-12-11.
+- **Method:** every line of every file below was read. Claims about the built app were checked on the debug
+  APK with `aapt2` and by listing its contents. Android lint was run.
+- **Not covered:** behaviour on a phone. This state has been built and unit-tested but not yet installed.
+
+## Result in short
+
+- The app declares **no permissions**, has **one activity and one service**, and its APK contains only the
+  app's own code and Kotlin's standard library.
+- The sources use no network, process-spawning, class-loading, reflection, WebView or native-code API.
+- **Fourteen defects remain** (table below). All were inherited from upstream or follow from the strip-down,
+  and each has a step in the rebuild that fixes it. None of them lets another app or a file do something the
+  user did not ask for; the worst outcomes are a wallpaper that stops, a lost selection, or a frozen screen
+  while a slow file provider answers.
+
+## The files
+
+| File | Lines | What it is |
+| --- | --- | --- |
+| `VideoWallpaperService.kt` | 247 | The wallpaper: one `MediaPlayer` per engine, looping, muted, writing to the wallpaper surface |
+| `MainActivity.kt` | 168 | The settings screen: choose a file, open the system wallpaper picker |
+| `GifFiles.kt` | 60 | Recognises a GIF by its first six bytes; reads a whole file into memory (the second is unused now) |
+| `GifDecoder.kt` | 388 | A GIF decoder in plain Kotlin. Only its signature check is reachable now. |
+| `GifDecoderTest.kt` | 360 | 17 unit tests for the decoder; builds its test GIFs in code |
+| `AndroidManifest.xml` | 43 | One launcher activity, one wallpaper service, one `queries` entry |
+| Resources (8 files) | 133 | Layout, strings, colours, theme, icon, wallpaper description |
+| Build files (4 files) | 66 | Gradle configuration; one test-only dependency (JUnit) |
+
+## File by file
+
+### `VideoWallpaperService.kt`
+
+| Question | Answer |
+| --- | --- |
+| Reads | The settings file `settings` (key `selected_video_uri`); the list of file grants the app holds; the first six bytes of the chosen file; the chosen file itself, through `MediaPlayer` |
+| Writes | Removes `selected_video_uri` in three cases: the grant is gone, a playback error other than two specific codes, an exception while preparing. Writes nothing else. |
+| System APIs | `WallpaperService.Engine`, `MediaPlayer`, `SharedPreferences`, `ContentResolver`, `Log` |
+| Thread | Main thread only. The render thread is gone, and with it all cross-thread access to the player. |
+| Bad input | A missing or unreadable file ends in a log line and no playback. A file the decoder rejects triggers the error listener: up to three immediate retries, or the selection is deleted. |
+| Logs | Tag `VideoWallpaperService`. Messages hold no file names, but a logged exception can (finding A7). |
+
+### `MainActivity.kt`
+
+| Question | Answer |
+| --- | --- |
+| Reads | The settings file; the list of file grants; the first six bytes of a chosen file; the app's own version name |
+| Writes | `selected_video_uri` in the settings file; takes a lasting read grant for the chosen file; gives a grant back only for a refused GIF |
+| System APIs | `Activity`, the system file picker (`ACTION_OPEN_DOCUMENT`), the system wallpaper picker (`ACTION_CHANGE_LIVE_WALLPAPER`), `Toast` |
+| Thread | Main thread only |
+| Bad input | The activity is exported because it is the launcher entry. It reads nothing from the intent that started it. A result is accepted only for its own picker request. A file that cannot be read is treated as "not a GIF" and stored; the wallpaper then fails to play it. |
+
+### `GifFiles.kt`
+
+| Question | Answer |
+| --- | --- |
+| Reads | `looksLikeGif`: the first six bytes of a content link. `readBytes`: the whole file, up to 50 MB (not called anywhere now). |
+| Writes | Nothing |
+| Thread | The caller's, which today is the main thread (finding A6) |
+| Bad input | Any failure while sniffing counts as "not a GIF". `readBytes` stops at 50 MB. Its error text contains the file link (finding A7). |
+
+### `GifDecoder.kt`
+
+Only `hasGifSignature` is reachable in this state. The rest waits for the converter.
+
+| Question | Answer |
+| --- | --- |
+| Reads | A byte array handed to it. No file, no Android API. |
+| Writes | Its own pixel buffer |
+| Thread | Not thread-safe; one instance on one thread |
+| Bad input | Checked while reading: see below |
+
+What was checked in the decoder:
+
+- **Structure parsing** reads through a bounds-checked reader; running off the end raises `GifFormatException`.
+  A file cut off after at least one complete frame is accepted with the frames that survived.
+- **Sizes** are multiplied as 64-bit values before anything is allocated, so a huge width and height cannot
+  overflow into a small allocation.
+- **LZW decoding:** a table entry always points to an entry with a lower number, so a chain cannot loop; the
+  longest chain fits the 4,097-byte stack; codes above the next free entry stop decoding; output stops at the
+  frame's pixel count. A corrupt stream yields a partial frame, never an exception (covered by a unit test).
+- **Drawing** checks every destination pixel against the canvas, so a frame placed outside it is clipped.
+- **Not limited** (finding A11): the number of frames, and total memory.
+
+### `AndroidManifest.xml`
+
+- No `uses-permission`. `allowBackup` is off.
+- The service is exported, as Android requires, and protected by `BIND_WALLPAPER`, so only the system can bind it.
+- The `queries` entry lets the app check that a live-wallpaper picker exists.
+
+### Resources and build files
+
+- Resources hold texts, three colours, a theme based on Android's own dark Material theme, a vector icon and
+  the wallpaper description. Nothing executable.
+- `app/build.gradle.kts` has no runtime dependency. `junit:junit:4.13.2` is used for tests only and is not in the APK.
+- The build still uses upstream's toolchain (Gradle 8.7, Android Gradle Plugin 8.5.2, Kotlin 1.9.24, SDK 34).
+  The Gradle download is not pinned by checksum and dependencies are not hash-verified yet.
+
+## What the built app contains
+
+Checked on the debug APK of the audited commit:
+
+| Check | Result |
+| --- | --- |
+| `aapt2 dump permissions` | No permission, declared or requested |
+| Components in the merged manifest | One activity, one service. No provider, no receiver. |
+| Code packages in the dex files | The app's package, `kotlin.*`, and the annotation classes that come with Kotlin's standard library |
+| Native libraries | None |
+| Size | 0.8 MB (debug); upstream's release APK is 4.9 MB |
+| Lint | No errors; five cosmetic warnings |
+
+## Findings still open
+
+"Plan" refers to the project plan's numbering where the finding was already known.
+
+| # | Finding | Where | Plan | Fixed by |
+| --- | --- | --- | --- | --- |
+| A1 | The saved selection is deleted on some playback errors, on any exception while preparing, and when the grant is missing. A media-server restart can therefore wipe the user's choice. | Service | N2 | Never delete the selection on a playback error |
+| A2 | After an error the player is prepared again at once, inside the error callback, up to three times | Service | N3 | Bounded retries with a delay |
+| A3 | `start()` can be called before the player is prepared, when the wallpaper becomes visible during preparation. The result is an error and a retry. | Service | | One guarded start and pause function that knows whether the player is ready |
+| A4 | The audio track is decoded although the volume is zero | Service | N1 | Store the clip without audio at import |
+| A5 | The wallpaper depends on the original file: moving or deleting it breaks playback, and grants for earlier files are never given back | Both | N6 | Copy the clip into private storage at import |
+| A6 | File access on the main thread: sniffing six bytes and opening the file for the player. A slow provider, such as cloud storage, can freeze the screen or the wallpaper. | Both, `GifFiles` | | The wallpaper plays only the private copy; import runs off the main thread |
+| A7 | A logged exception, or the error text in `GifFiles.readBytes`, can contain the file's link | Service, `GifFiles` | S6 | No file names or links in logs |
+| A8 | Nothing pauses playback under Battery Saver or heat; the picker's preview keeps a decoder while hidden; two engines can play at once | Service | | The play rule, the preview rule and the two-engine guard |
+| A9 | A new surface stays black until playback first starts | Service | | One seek to the first frame when ready but not allowed to play |
+| A10 | A clip with a rotation flag is shown distorted | Service | Open decision 6 | The import rule for such clips |
+| A11 | The GIF decoder has no limit on frame count or total memory: a canvas of 16 million pixels needs 64 MB, twice that with one disposal mode, and running out of memory is not handled inside it | `GifDecoder` | N5 | Limits and clean failure in the converter. Not reachable in this state. |
+| A12 | The decoder and `readBytes` ship in the app although nothing calls them | `GifDecoder`, `GifFiles` | | Becomes live code again with the converter |
+| A13 | A player that silently stops delivering frames is not noticed | Service | D13 | The progress check after every start |
+| A14 | `app/build.gradle.kts` names a ProGuard rules file that does not exist. Harmless while shrinking is off. | Build | | Build hardening |

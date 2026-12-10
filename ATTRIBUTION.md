@@ -4,6 +4,12 @@ This document lists everything this app is built on, for transparency and
 because it's a prerequisite for F-Droid submission. It also notes how the
 app's own source code was produced.
 
+> **This fork has changed since the text below was written.** See [CHANGES.md](CHANGES.md).
+> `VideoFrameRenderer.kt`, `GifPlayer.kt` and `GifPreview.kt` no longer exist, and the app no longer links
+> any of the AndroidX or Material libraries listed under "Runtime dependencies": its only runtime code besides
+> its own is Kotlin's standard library (Apache License 2.0). The sections below are upstream's own account of
+> how its code was written and are kept as attribution.
+
 ## How the app's source code was written
 
 This app's source code (`MainActivity.kt`, `VideoWallpaperService.kt`,
