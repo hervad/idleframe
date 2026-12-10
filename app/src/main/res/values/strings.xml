@@ -10,6 +10,8 @@
     <string name="set_wallpaper">Set as Wallpaper</string>
     <string name="select_video_first">Please choose a video first</string>
     <string name="error_live_wallpaper_unavailable">Live wallpapers aren\'t supported on this device</string>
+    <string name="error_no_file_picker">No file picker is available on this device</string>
+    <string name="error_no_permanent_access">Couldn\'t get permanent access to that file</string>
     <string name="error_gif_not_supported">GIFs are not supported in this version.</string>
     <string name="version_format">v%1$s</string>
 

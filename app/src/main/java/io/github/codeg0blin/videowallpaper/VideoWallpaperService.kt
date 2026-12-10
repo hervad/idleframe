@@ -1,12 +1,12 @@
 package io.github.codeg0blin.videowallpaper
 
+import android.content.Context
 import android.content.SharedPreferences
 import android.media.MediaPlayer
 import android.net.Uri
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
-import androidx.preference.PreferenceManager
 
 /**
  * Renders the user's chosen video as a looping live wallpaper.
@@ -50,7 +50,7 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
-            prefs = PreferenceManager.getDefaultSharedPreferences(this@VideoWallpaperService)
+            prefs = prefs(this@VideoWallpaperService)
             prefs?.registerOnSharedPreferenceChangeListener(this)
         }
 
@@ -237,6 +237,11 @@ class VideoWallpaperService : WallpaperService() {
     companion object {
         private const val TAG = "VideoWallpaperService"
         private const val MAX_CONSECUTIVE_ERROR_RETRIES = 3
+        private const val PREFS_NAME = "settings"
         const val PREF_VIDEO_URI = "selected_video_uri"
+
+        /** The app's one settings file, shared by the settings screen and the wallpaper engines. */
+        fun prefs(context: Context): SharedPreferences =
+            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 }

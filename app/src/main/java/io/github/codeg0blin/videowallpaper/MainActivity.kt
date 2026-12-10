@@ -1,51 +1,48 @@
 package io.github.codeg0blin.videowallpaper
 
+import android.app.Activity
 import android.app.WallpaperManager
+import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.SharedPreferences
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.widget.Button
+import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AppCompatActivity
-import androidx.preference.PreferenceManager
-import io.github.codeg0blin.videowallpaper.R
-import io.github.codeg0blin.videowallpaper.VideoWallpaperService
-import io.github.codeg0blin.videowallpaper.databinding.ActivityMainBinding
 
 /**
  * Lets the user pick a video and set it as a live wallpaper via the
  * system's live-wallpaper picker, which shows its own live preview before
  * anything is applied. Live wallpapers apply to both home and lock screen
  * unless the picker is told otherwise.
+ *
+ * Built from Android's own widgets only: no support libraries.
  */
-class MainActivity : AppCompatActivity() {
+class MainActivity : Activity() {
 
-    private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: SharedPreferences
+    private lateinit var statusText: TextView
+    private lateinit var setWallpaperButton: Button
     private var selectedVideoUri: Uri? = null
-
-    private val pickVideoLauncher =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null) onVideoPicked(uri)
-        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        binding.versionText.text = getString(R.string.version_format, appVersionName())
+        setContentView(R.layout.activity_main)
+        findViewById<TextView>(R.id.versionText).text = getString(R.string.version_format, appVersionName())
+        statusText = findViewById(R.id.statusText)
+        setWallpaperButton = findViewById(R.id.setWallpaperButton)
 
-        prefs = PreferenceManager.getDefaultSharedPreferences(this)
+        prefs = VideoWallpaperService.prefs(this)
         restoreSelection()
 
-        binding.pickButton.setOnClickListener {
-            pickVideoLauncher.launch(arrayOf("video/*"))
+        findViewById<Button>(R.id.pickButton).setOnClickListener {
+            launchFilePicker()
         }
 
-        binding.setWallpaperButton.setOnClickListener {
+        setWallpaperButton.setOnClickListener {
             launchLiveWallpaperPicker()
         }
     }
@@ -60,8 +57,31 @@ class MainActivity : AppCompatActivity() {
 
     // --- Video selection -------------------------------------------------
 
+    /**
+     * Opens the system file picker for videos. The picker runs in its own
+     * process and hands back a link to the one file the user chose, which is
+     * why the app needs no storage permission.
+     */
+    private fun launchFilePicker() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("video/*")
+        try {
+            startActivityForResult(intent, REQUEST_PICK_VIDEO)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, getString(R.string.error_no_file_picker), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PICK_VIDEO || resultCode != RESULT_OK) return
+        val uri = data?.data ?: return
+        onVideoPicked(uri)
+    }
+
     private fun restoreSelection() {
-        val saved = prefs.getString(VideoWallpaperService.Companion.PREF_VIDEO_URI, null)
+        val saved = prefs.getString(VideoWallpaperService.PREF_VIDEO_URI, null)
         if (saved.isNullOrBlank()) return
 
         val uri = try {
@@ -92,7 +112,7 @@ class MainActivity : AppCompatActivity() {
                 Intent.FLAG_GRANT_READ_URI_PERMISSION
             )
         } catch (e: SecurityException) {
-            Toast.makeText(this, "Couldn't get permanent access to that file", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, getString(R.string.error_no_permanent_access), Toast.LENGTH_LONG).show()
             return
         }
 
@@ -114,13 +134,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         selectedVideoUri = uri
-        prefs.edit().putString(VideoWallpaperService.Companion.PREF_VIDEO_URI, uri.toString()).apply()
+        prefs.edit().putString(VideoWallpaperService.PREF_VIDEO_URI, uri.toString()).apply()
         showSelected()
     }
 
     private fun showSelected() {
-        binding.statusText.setText(R.string.video_selected)
-        binding.setWallpaperButton.isEnabled = true
+        statusText.setText(R.string.video_selected)
+        setWallpaperButton.isEnabled = true
     }
 
     private fun launchLiveWallpaperPicker() {
@@ -140,5 +160,9 @@ class MainActivity : AppCompatActivity() {
         } else {
             Toast.makeText(this, getString(R.string.error_live_wallpaper_unavailable), Toast.LENGTH_LONG).show()
         }
+    }
+
+    private companion object {
+        const val REQUEST_PICK_VIDEO = 1
     }
 }
