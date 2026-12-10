@@ -1,0 +1,36 @@
+# Runs scripts/check.sh on every push and pull request: build, unit tests, lint, the APK checks,
+# and a second clean release build that must give an identical APK.
+#
+# The only outside action is actions/checkout, pinned to a commit so a moved tag cannot change
+# what runs. The JDK and the Android SDK are the ones already on GitHub's runner image.
+name: check
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Use JDK 17 from the runner image
+        run: echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+
+      - name: Build, test and check
+        run: bash scripts/check.sh --reproducible
+
+      - name: Print the checksum of the unsigned release APK
+        run: sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
