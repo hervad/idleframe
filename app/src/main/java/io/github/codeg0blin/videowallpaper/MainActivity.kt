@@ -11,7 +11,6 @@ import android.os.Bundle
 import android.view.View
 import android.view.Gravity
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -20,14 +19,12 @@ import io.github.codeg0blin.videowallpaper.R
 import io.github.codeg0blin.videowallpaper.VideoWallpaperService
 import io.github.codeg0blin.videowallpaper.databinding.ActivityMainBinding
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
  * Lets the user pick a video, preview it, and set it as a live wallpaper
- * via the system's live-wallpaper picker. Exposes the crop-mode control,
- * applied live to the preview and persisted for [VideoWallpaperService]
- * to read. Live wallpapers apply to both home and
+ * via the system's live-wallpaper picker. The picture always fills the
+ * screen; the preview is cropped the same way. Live wallpapers apply to both home and
  * lock screen simultaneously — Android does not support independent
  * live wallpapers per surface.
  */
@@ -41,10 +38,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var gifPreview: GifPreview
     private var showingGif = false
 
-    // Current preview MediaPlayer, captured so the crop mode can be applied
-    // to the preview from the video's real size.
+    // Current preview MediaPlayer, captured so the preview can be cropped
+    // from the video's real size.
     private var previewPlayer: MediaPlayer? = null
-    private var currentScalingMode: Int = VideoWallpaperService.Companion.DEFAULT_SCALING_MODE
 
     private val pickVideoLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -65,9 +61,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        currentScalingMode = prefs.getInt(VideoWallpaperService.Companion.PREF_SCALING_MODE, VideoWallpaperService.Companion.DEFAULT_SCALING_MODE)
-
-        setupCropControl()
         restoreSelection()
 
         binding.pickButton.setOnClickListener {
@@ -85,35 +78,6 @@ class MainActivity : AppCompatActivity() {
         packageManager.getPackageInfo(packageName, 0).versionName ?: ""
     } catch (e: PackageManager.NameNotFoundException) {
         ""
-    }
-
-    // --- Crop / scaling mode control ------------------------------------
-
-    private fun setupCropControl() {
-        val initialCheckedId = if (currentScalingMode == MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT) {
-            binding.cropFitButton.id
-        } else {
-            binding.cropFillButton.id
-        }
-        binding.cropToggleGroup.check(initialCheckedId)
-
-        binding.cropToggleGroup.addOnButtonCheckedListener { _, checkedId, isChecked ->
-            if (!isChecked) return@addOnButtonCheckedListener
-            currentScalingMode = if (checkedId == binding.cropFitButton.id) {
-                MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT
-            } else {
-                MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
-            }
-            prefs.edit().putInt(VideoWallpaperService.Companion.PREF_SCALING_MODE, currentScalingMode).apply()
-            applyCropToGifPreview()
-            applyCropToVideoPreview()
-            // Crop mode for VideoView itself is controlled by view scaleType,
-            // which VideoView doesn't expose directly the way MediaPlayer does
-            // for a raw Surface — the preview already fills its card via
-            // layout_gravity=center, so this setting's visual effect is most
-            // apparent once actually set as a wallpaper. We still persist it
-            // here so the wallpaper service picks it up immediately.
-        }
     }
 
     // --- Video selection -------------------------------------------------
@@ -168,14 +132,13 @@ class MainActivity : AppCompatActivity() {
     // --- Video preview crop ------------------------------------------------
 
     /**
-     * Makes the video preview show the chosen crop mode the way the wallpaper
-     * does. VideoView always fits the whole picture inside its own bounds, so
-     * rather than replacing it, we size the view itself: for Fit it is the
-     * largest size that fits the preview card, for Fill the smallest size
-     * that covers it, and the card (the parent frame) clips whatever sticks
-     * out. The size keeps the video's aspect ratio, so VideoView adds no
-     * letterboxing of its own. Does nothing until the player knows the
-     * video's size and the frame has been laid out.
+     * Makes the video preview fill its card the way the wallpaper fills the
+     * screen. VideoView always fits the whole picture inside its own bounds,
+     * so rather than replacing it, we size the view itself to the smallest
+     * size that covers the card, and the card (the parent frame) clips
+     * whatever sticks out. The size keeps the video's aspect ratio, so
+     * VideoView adds no letterboxing of its own. Does nothing until the
+     * player knows the video's size and the frame has been laid out.
      */
     private fun applyCropToVideoPreview() {
         val player = previewPlayer ?: return
@@ -188,11 +151,7 @@ class MainActivity : AppCompatActivity() {
 
         val scaleX = frameW.toFloat() / videoW
         val scaleY = frameH.toFloat() / videoH
-        val scale = if (currentScalingMode == MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT) {
-            min(scaleX, scaleY)
-        } else {
-            max(scaleX, scaleY)
-        }
+        val scale = max(scaleX, scaleY)
         val width = (videoW * scale).roundToInt()
         val height = (videoH * scale).roundToInt()
 
@@ -206,15 +165,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     // --- GIF preview ------------------------------------------------------
-
-    private fun applyCropToGifPreview() {
-        binding.previewGif.scaleType =
-            if (currentScalingMode == MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT) {
-                ImageView.ScaleType.FIT_CENTER
-            } else {
-                ImageView.ScaleType.CENTER_CROP
-            }
-    }
 
     /**
      * Loads [uri] as a GIF in the background. On success it becomes the
@@ -257,7 +207,6 @@ class MainActivity : AppCompatActivity() {
             previewPlayer = null
             binding.noVideoText.visibility = View.GONE
             binding.previewGif.visibility = View.VISIBLE
-            applyCropToGifPreview()
             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
                 gifPreview.start()
             }

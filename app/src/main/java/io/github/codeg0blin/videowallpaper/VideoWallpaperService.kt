@@ -91,7 +91,7 @@ class VideoWallpaperService : WallpaperService() {
             val holder = currentHolder ?: return@Runnable
             if (gifPlayer != null) {
                 // GIF active: redraw the last uploaded frame (resize, becoming
-                // visible, Fill/Fit change). New frames are driven by GifPlayer.
+                // visible). New frames are driven by GifPlayer.
                 r.drawGifFrame(holder.surfaceFrame.width(), holder.surfaceFrame.height())
                 return@Runnable
             }
@@ -123,7 +123,6 @@ class VideoWallpaperService : WallpaperService() {
                 val r = VideoFrameRenderer()
                 if (r.start(holder.surface)) {
                     renderer = r
-                    applyScalingModePref()
                     // Draw exactly when a new frame arrives, rather than
                     // polling on a fixed timer. The listener itself may
                     // fire on an arbitrary thread (per SurfaceTexture's
@@ -211,29 +210,11 @@ class VideoWallpaperService : WallpaperService() {
 
         /**
          * Called whenever any SharedPreference changes, including writes from
-         * MainActivity when the user changes the crop mode or picks a new video.
+         * MainActivity when the user picks a new video.
          */
         override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
             val holder = currentHolder ?: return
-            when (key) {
-                PREF_SCALING_MODE -> {
-                    // Unlike video URI, scaling mode doesn't need a full
-                    // MediaPlayer re-prepare now that it's handled by the
-                    // renderer's geometry rather than MediaPlayer itself —
-                    // just update the renderer's mode on its own thread.
-                    val handler = renderHandler
-                    if (handler != null) {
-                        handler.post {
-                            applyScalingModePref()
-                            // A paused or single-frame GIF won't redraw on its own.
-                            if (gifPlayer != null) drawFrameRunnable.run()
-                        }
-                    }
-                }
-                PREF_VIDEO_URI -> {
-                    preparePlayer(holder)
-                }
-            }
+            if (key == PREF_VIDEO_URI) preparePlayer(holder)
         }
 
         private fun preparePlayer(holder: SurfaceHolder) {
@@ -424,27 +405,6 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         /**
-         * Reads PREF_SCALING_MODE and applies it to the renderer, mapping
-         * from MediaPlayer's int constants (what the pref/UI already use)
-         * to our ScalingMode enum. Safe to call even if renderer isn't
-         * ready yet — it's a no-op until the next time it's called after
-         * the renderer exists.
-         */
-        private fun applyScalingModePref() {
-            val r = renderer ?: return
-            val modeInt = prefs?.getInt(PREF_SCALING_MODE, DEFAULT_SCALING_MODE) ?: DEFAULT_SCALING_MODE
-            val mode = if (modeInt == MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT) {
-                VideoFrameRenderer.ScalingMode.FIT
-            } else {
-                // Default/VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING and
-                // any unrecognized value both fall back to FILL, matching
-                // DEFAULT_SCALING_MODE's existing crop-based default below.
-                VideoFrameRenderer.ScalingMode.FILL
-            }
-            r.setScalingMode(mode)
-        }
-
-        /**
          * Posts a single redraw if we're visible. Normal frame updates are
          * driven by VideoFrameRenderer's onFrameAvailableListener now, not
          * this — this exists only for the cases where the screen needs a
@@ -498,7 +458,5 @@ class VideoWallpaperService : WallpaperService() {
         private const val TAG = "VideoWallpaperService"
         private const val MAX_CONSECUTIVE_ERROR_RETRIES = 3
         const val PREF_VIDEO_URI = "selected_video_uri"
-        const val PREF_SCALING_MODE = "scaling_mode"
-        const val DEFAULT_SCALING_MODE = MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
     }
 }
