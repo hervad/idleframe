@@ -9,7 +9,6 @@ import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
 import androidx.preference.PreferenceManager
-import java.io.IOException
 
 /**
  * Renders the user's chosen video as a looping live wallpaper.
@@ -26,7 +25,7 @@ class VideoWallpaperService : WallpaperService() {
 
         private var mediaPlayer: MediaPlayer? = null
         private var prefs: SharedPreferences? = null
-        // @Volatile because the GIF path reads it on the render thread.
+        // @Volatile because the render thread reads it.
         @Volatile
         private var visible = false
 
@@ -61,16 +60,6 @@ class VideoWallpaperService : WallpaperService() {
         private var renderThread: HandlerThread? = null
         private var renderHandler: Handler? = null
 
-        // GIF playback (issue #2). gifPlayer is only touched on the render
-        // thread; everything that changes it is posted to renderHandler.
-        // prepareGeneration is bumped by every releasePlayer() so a GIF load
-        // that is still in flight when the selection changes (or the surface
-        // goes away) discards its result instead of starting stale playback.
-        private var gifPlayer: GifPlayer? = null
-
-        @Volatile
-        private var prepareGeneration = 0
-
         // Draws exactly one frame using the current holder/player state.
         // Posted either by VideoFrameRenderer's onFrameAvailableListener
         // (normal case — a new decoded frame is ready) or directly by
@@ -89,12 +78,6 @@ class VideoWallpaperService : WallpaperService() {
             if (!visible) return@Runnable
             val r = renderer ?: return@Runnable
             val holder = currentHolder ?: return@Runnable
-            if (gifPlayer != null) {
-                // GIF active: redraw the last uploaded frame (resize, becoming
-                // visible). New frames are driven by GifPlayer.
-                r.drawGifFrame(holder.surfaceFrame.width(), holder.surfaceFrame.height())
-                return@Runnable
-            }
             val player = mediaPlayer
             r.drawFrame(
                 holder.surfaceFrame.width(),
@@ -152,9 +135,6 @@ class VideoWallpaperService : WallpaperService() {
                 startDrawLoopIfVisible()
             } else {
                 stopDrawLoop()
-            }
-            renderHandler?.post {
-                if (isVisible) gifPlayer?.start() else gifPlayer?.pause()
             }
             // Start and pause only through updatePlayback(). Two independent call
             // sites (this one and the prepared listener) both touching
@@ -248,7 +228,9 @@ class VideoWallpaperService : WallpaperService() {
             }
 
             if (GifFiles.looksLikeGif(applicationContext.contentResolver, uri)) {
-                prepareGif(uri)
+                // GIFs are no longer decoded while the wallpaper runs. They return
+                // as a one-time conversion to video when the file is chosen.
+                Log.w(TAG, "The saved selection is a GIF, which this version does not play")
                 return
             }
 
@@ -322,62 +304,6 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         /**
-         * Loads and starts a GIF wallpaper. File reading and parsing happen
-         * on the render thread (GIFs can be several MB), and playback is
-         * driven entirely from there. Needs the renderer; without one (GL
-         * setup failed) GIFs are unsupported and nothing plays.
-         */
-        private fun prepareGif(uri: Uri) {
-            val handler = renderHandler
-            if (handler == null || renderer == null) {
-                Log.w(TAG, "Renderer not ready — cannot play GIF")
-                return
-            }
-            val generation = prepareGeneration
-            handler.post {
-                if (generation != prepareGeneration) return@post
-                val gif = try {
-                    GifDecoder.parse(GifFiles.readBytes(applicationContext.contentResolver, uri))
-                } catch (e: GifFormatException) {
-                    // The file itself is unusable — same treatment as a bad video source.
-                    Log.e(TAG, "Selected GIF could not be decoded — clearing selection", e)
-                    prefs?.edit()?.remove(PREF_VIDEO_URI)?.apply()
-                    return@post
-                } catch (e: IOException) {
-                    Log.e(TAG, "Could not read selected GIF — keeping selection", e)
-                    return@post
-                } catch (e: SecurityException) {
-                    Log.e(TAG, "No permission to read selected GIF — keeping selection", e)
-                    return@post
-                } catch (e: OutOfMemoryError) {
-                    Log.e(TAG, "Out of memory loading selected GIF — keeping selection", e)
-                    return@post
-                }
-                if (generation != prepareGeneration) return@post
-
-                val player = GifPlayer(handler, gif) { drawGifFrameNow(it) }
-                gifPlayer = player
-                if (visible) player.start()
-            }
-        }
-
-        /**
-         * Called by GifPlayer on the render thread for every new frame:
-         * uploads it to the GL texture and, if we're visible, draws it.
-         * Returns false to stop playback (renderer or surface is gone, or
-         * the upload failed).
-         */
-        private fun drawGifFrameNow(gif: GifDecoder): Boolean {
-            val r = renderer ?: return false
-            val holder = currentHolder ?: return false
-            if (!r.uploadGifFrame(gif.pixels, gif.width, gif.height)) return false
-            if (visible) {
-                r.drawGifFrame(holder.surfaceFrame.width(), holder.surfaceFrame.height())
-            }
-            return true
-        }
-
-        /**
          * Single guarded entry point for starting and pausing the player.
          * Called from the prepared listener and onVisibilityChanged, and must
          * be safe to call repeatedly and in any order, since the two can land
@@ -428,19 +354,6 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         private fun releasePlayer() {
-            // Invalidate any GIF load still in flight, and stop/discard the
-            // active GIF player on the render thread that owns it. If there
-            // is no render thread any more, nothing else can be using it.
-            prepareGeneration++
-            val gifHandler = renderHandler
-            if (gifHandler != null) {
-                gifHandler.post {
-                    gifPlayer?.release()
-                    gifPlayer = null
-                }
-            } else {
-                gifPlayer = null
-            }
             mediaPlayer?.let {
                 try {
                     if (it.isPlaying) it.stop()
