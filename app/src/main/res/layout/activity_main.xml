@@ -108,54 +108,18 @@
         app:layout_constraintTop_toBottomOf="@id/previewCard"
         app:strokeColor="@color/accent" />
 
-    <!-- Playback speed control -->
-    <TextView
-        android:id="@+id/speedLabel"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:text="@string/speed_label"
-        android:textColor="@color/text_primary"
-        android:textSize="12sp"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/pickButton" />
-
-    <TextView
-        android:id="@+id/speedValueText"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="@string/speed_default_display"
-        android:textColor="@color/text_secondary"
-        android:textSize="12sp"
-        app:layout_constraintBaseline_toBaselineOf="@id/speedLabel"
-        app:layout_constraintEnd_toEndOf="parent" />
-
-    <SeekBar
-        android:id="@+id/speedSeekBar"
-        android:layout_width="0dp"
-        android:layout_height="24dp"
-        android:layout_marginTop="0dp"
-        android:max="35"
-        android:progress="15"
-        android:progressTint="@color/accent"
-        android:thumbTint="@color/accent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/speedLabel" />
-
     <!-- Crop / scaling mode control -->
     <TextView
         android:id="@+id/cropLabel"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="10dp"
         android:text="@string/crop_label"
         android:textColor="@color/text_primary"
         android:textSize="12sp"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/speedSeekBar" />
+        app:layout_constraintTop_toBottomOf="@id/pickButton" />
 
     <com.google.android.material.button.MaterialButtonToggleGroup
         android:id="@+id/cropToggleGroup"

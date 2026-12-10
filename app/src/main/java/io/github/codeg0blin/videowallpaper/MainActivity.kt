@@ -6,16 +6,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.SharedPreferences
 import android.media.MediaPlayer
-import android.media.PlaybackParams
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.view.View
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.SeekBar
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -29,9 +25,9 @@ import kotlin.math.roundToInt
 
 /**
  * Lets the user pick a video, preview it, and set it as a live wallpaper
- * via the system's live-wallpaper picker. Exposes playback speed and
- * crop-mode controls, both applied live to the preview and persisted for
- * [VideoWallpaperService] to read. Live wallpapers apply to both home and
+ * via the system's live-wallpaper picker. Exposes the crop-mode control,
+ * applied live to the preview and persisted for [VideoWallpaperService]
+ * to read. Live wallpapers apply to both home and
  * lock screen simultaneously — Android does not support independent
  * live wallpapers per surface.
  */
@@ -45,19 +41,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var gifPreview: GifPreview
     private var showingGif = false
 
-    // Current preview MediaPlayer, captured so we can re-apply speed when the
-    // slider moves without needing to re-prepare the whole VideoView.
+    // Current preview MediaPlayer, captured so the crop mode can be applied
+    // to the preview from the video's real size.
     private var previewPlayer: MediaPlayer? = null
-    private var currentSpeed: Float = VideoWallpaperService.Companion.DEFAULT_SPEED
     private var currentScalingMode: Int = VideoWallpaperService.Companion.DEFAULT_SCALING_MODE
-
-    // Debounce handler — delays writing speed to prefs until 500ms after the
-    // user lifts their finger, so rapid slider adjustments don't each trigger
-    // a wallpaper service re-prepare.
-    private val speedDebounceHandler = Handler(Looper.getMainLooper())
-    private val speedDebounceRunnable = Runnable {
-        prefs.edit().putFloat(VideoWallpaperService.Companion.PREF_PLAYBACK_SPEED, currentSpeed).apply()
-    }
 
     private val pickVideoLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -78,10 +65,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        currentSpeed = prefs.getFloat(VideoWallpaperService.Companion.PREF_PLAYBACK_SPEED, VideoWallpaperService.Companion.DEFAULT_SPEED)
         currentScalingMode = prefs.getInt(VideoWallpaperService.Companion.PREF_SCALING_MODE, VideoWallpaperService.Companion.DEFAULT_SCALING_MODE)
 
-        setupSpeedControl()
         setupCropControl()
         restoreSelection()
 
@@ -100,59 +85,6 @@ class MainActivity : AppCompatActivity() {
         packageManager.getPackageInfo(packageName, 0).versionName ?: ""
     } catch (e: PackageManager.NameNotFoundException) {
         ""
-    }
-
-    // --- Speed control -------------------------------------------------
-
-    /**
-     * SeekBar progress (0..35) maps to speed 0.25x..2.0x in 0.05x steps,
-     * with progress 15 landing exactly on 1.0x (normal speed) so the default
-     * thumb position reads naturally as "no change."
-     */
-    private fun progressToSpeed(progress: Int): Float = 0.25f + (progress * 0.05f)
-    private fun speedToProgress(speed: Float): Int = (((speed - 0.25f) / 0.05f) + 0.5f).toInt()
-
-    private fun setupSpeedControl() {
-        binding.speedSeekBar.progress = speedToProgress(currentSpeed).coerceIn(0, 35)
-        updateSpeedLabel(currentSpeed)
-
-        binding.speedSeekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val speed = progressToSpeed(progress)
-                updateSpeedLabel(speed)
-                if (fromUser) {
-                    currentSpeed = speed
-                    applySpeedToPreview(speed)
-                    gifPreview.setSpeed(speed)
-                }
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {
-                // Cancel any pending debounced write when the user starts
-                // dragging again before the delay has elapsed.
-                speedDebounceHandler.removeCallbacks(speedDebounceRunnable)
-            }
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                // Write to prefs 500ms after finger lifts — giving the user
-                // time to make a second adjustment before the wallpaper
-                // service does an expensive re-prepare.
-                speedDebounceHandler.postDelayed(speedDebounceRunnable, 500L)
-            }
-        })
-    }
-
-    private fun updateSpeedLabel(speed: Float) {
-        binding.speedValueText.text = String.format("%.2fx", speed)
-    }
-
-    private fun applySpeedToPreview(speed: Float) {
-        val player = previewPlayer ?: return
-        try {
-            if (!player.isPlaying) player.start()
-            player.playbackParams = PlaybackParams().setSpeed(speed)
-        } catch (e: IllegalStateException) {
-            // Player not in a state that accepts speed changes right now (e.g.
-            // mid-teardown) — safe to ignore, the next prepare will apply it.
-        }
     }
 
     // --- Crop / scaling mode control ------------------------------------
@@ -326,7 +258,6 @@ class MainActivity : AppCompatActivity() {
             binding.noVideoText.visibility = View.GONE
             binding.previewGif.visibility = View.VISIBLE
             applyCropToGifPreview()
-            gifPreview.setSpeed(currentSpeed)
             if (lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
                 gifPreview.start()
             }
@@ -355,7 +286,6 @@ class MainActivity : AppCompatActivity() {
             previewPlayer = mp
             applyCropToVideoPreview()
             binding.previewVideo.start()
-            applySpeedToPreview(currentSpeed)
         }
 
         binding.setWallpaperButton.isEnabled = true
@@ -400,16 +330,13 @@ class MainActivity : AppCompatActivity() {
             binding.previewVideo.pause()
         }
         // previewPlayer is deliberately kept: VideoView reuses the same
-        // MediaPlayer when the activity resumes, and clearing it here left
-        // the speed slider with nothing to control until a new video was
-        // picked. If VideoView does release its player (surface destroyed),
-        // its prepared listener runs again and replaces this reference, and
-        // applySpeedToPreview already tolerates a stale player.
+        // MediaPlayer when the activity resumes. If VideoView does release its
+        // player (surface destroyed), its prepared listener runs again and
+        // replaces this reference.
     }
 
     override fun onDestroy() {
         super.onDestroy()
         gifPreview.release()
-        speedDebounceHandler.removeCallbacks(speedDebounceRunnable)
     }
 }
