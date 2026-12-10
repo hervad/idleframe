@@ -3,8 +3,6 @@ package io.github.codeg0blin.videowallpaper
 import android.content.SharedPreferences
 import android.media.MediaPlayer
 import android.net.Uri
-import android.os.Handler
-import android.os.HandlerThread
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
@@ -16,6 +14,10 @@ import androidx.preference.PreferenceManager
  * Android creates a new Engine instance per surface that needs the wallpaper
  * (home screen, lock screen, or both — depending on OEM/launcher behavior),
  * so each Engine owns its own MediaPlayer to avoid cross-talk between them.
+ *
+ * The decoder writes straight onto the wallpaper's surface, and Android's own
+ * crop scaling mode makes the picture fill the screen. Nothing is drawn by
+ * this app, and everything in this file runs on the main thread.
  */
 class VideoWallpaperService : WallpaperService() {
 
@@ -25,8 +27,6 @@ class VideoWallpaperService : WallpaperService() {
 
         private var mediaPlayer: MediaPlayer? = null
         private var prefs: SharedPreferences? = null
-        // @Volatile because the render thread reads it.
-        @Volatile
         private var visible = false
 
         // Counts consecutive prepare attempts that ended in a "transient"
@@ -48,45 +48,6 @@ class VideoWallpaperService : WallpaperService() {
         // correct surface without waiting for the next onSurfaceCreated.
         private var currentHolder: SurfaceHolder? = null
 
-        // Owns the EGL/GL pipeline that draws video frames with real Fill/Fit
-        // crop-or-letterbox math (see VideoFrameRenderer) — replaces the old
-        // direct MediaPlayer-to-Surface path, since setVideoScalingMode() is
-        // a no-op on a WallpaperService Engine's surface (issue #1).
-        private var renderer: VideoFrameRenderer? = null
-
-        // All renderer/EGL calls (start, drawFrame, release) must happen on
-        // this single thread — EGL contexts are thread-confined. Created in
-        // onSurfaceCreated, quit in onSurfaceDestroyed.
-        private var renderThread: HandlerThread? = null
-        private var renderHandler: Handler? = null
-
-        // Draws exactly one frame using the current holder/player state.
-        // Posted either by VideoFrameRenderer's onFrameAvailableListener
-        // (normal case — a new decoded frame is ready) or directly by
-        // startDrawLoopIfVisible() for a one-shot "redraw the last frame"
-        // kick after a resize or becoming visible again, since a resize
-        // alone doesn't produce a new video frame but does need a redraw
-        // at the new viewport size.
-        //
-        // Deliberately NOT a fixed-rate timer: drawing unconditionally at
-        // ~60fps regardless of whether a new frame had arrived wasted GPU
-        // work on every redundant redraw of an unchanged frame, which adds
-        // up for a continuously-running live wallpaper. Driving off actual
-        // frame arrival means we draw only as often as the video itself
-        // produces new frames.
-        private val drawFrameRunnable = Runnable {
-            if (!visible) return@Runnable
-            val r = renderer ?: return@Runnable
-            val holder = currentHolder ?: return@Runnable
-            val player = mediaPlayer
-            r.drawFrame(
-                holder.surfaceFrame.width(),
-                holder.surfaceFrame.height(),
-                player?.let { if (weBelieveStarted || it.isPlaying) it.videoWidth else 0 } ?: 0,
-                player?.let { if (weBelieveStarted || it.isPlaying) it.videoHeight else 0 } ?: 0
-            )
-        }
-
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             prefs = PreferenceManager.getDefaultSharedPreferences(this@VideoWallpaperService)
@@ -97,45 +58,11 @@ class VideoWallpaperService : WallpaperService() {
             super.onSurfaceCreated(holder)
             currentHolder = holder
             consecutiveErrorRetries = 0
-
-            val thread = HandlerThread("VideoFrameRenderer").also { it.start() }
-            renderThread = thread
-            val handler = Handler(thread.looper)
-            renderHandler = handler
-            handler.post {
-                val r = VideoFrameRenderer()
-                if (r.start(holder.surface)) {
-                    renderer = r
-                    // Draw exactly when a new frame arrives, rather than
-                    // polling on a fixed timer. The listener itself may
-                    // fire on an arbitrary thread (per SurfaceTexture's
-                    // docs), so hop back onto our own render thread via
-                    // renderHandler before touching the renderer/GL state.
-                    r.onFrameAvailableListener = {
-                        renderHandler?.post(drawFrameRunnable)
-                    }
-                } else {
-                    Log.e(TAG, "VideoFrameRenderer failed to initialize — falling back to no crop/fit support")
-                }
-                // preparePlayer() reads renderer.getVideoInputSurface(), so
-                // it must run after renderer is set (or confirmed failed)
-                // above — not just "hopefully after", since this whole
-                // block runs on the render thread while preparePlayer()
-                // touches MediaPlayer, which needs to stay on the main
-                // thread. Post back to main rather than calling directly.
-                android.os.Handler(mainLooper).post {
-                    preparePlayer(holder)
-                }
-            }
+            preparePlayer(holder)
         }
 
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
-            if (isVisible) {
-                startDrawLoopIfVisible()
-            } else {
-                stopDrawLoop()
-            }
             // Start and pause only through updatePlayback(). Two independent call
             // sites (this one and the prepared listener) both touching
             // start()/pause() on the same MediaPlayer was racy: a visibility
@@ -148,44 +75,18 @@ class VideoWallpaperService : WallpaperService() {
         override fun onSurfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             super.onSurfaceChanged(holder, format, width, height)
             currentHolder = holder
-            // Resize alone doesn't produce a new video frame, but the
-            // viewport dimensions changed, so geometry needs recomputing
-            // (handled inside drawFrame's cache-invalidation check) and
-            // the screen needs a redraw at the new size.
-            startDrawLoopIfVisible()
         }
 
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
             currentHolder = null
             releasePlayer()
-            releaseRenderer()
         }
 
         override fun onDestroy() {
             super.onDestroy()
             prefs?.unregisterOnSharedPreferenceChangeListener(this)
             releasePlayer()
-            releaseRenderer()
-        }
-
-        /**
-         * Stops the draw loop, releases the renderer's EGL/GL resources (on
-         * the render thread, since EGL calls are thread-confined), then
-         * quits the render thread itself. Safe to call even if nothing was
-         * ever successfully initialized.
-         */
-        private fun releaseRenderer() {
-            stopDrawLoop()
-            val handler = renderHandler
-            val r = renderer
-            renderer = null
-            if (handler != null && r != null) {
-                handler.post { r.release() }
-            }
-            renderThread?.quitSafely()
-            renderThread = null
-            renderHandler = null
         }
 
         /**
@@ -237,30 +138,19 @@ class VideoWallpaperService : WallpaperService() {
             try {
                 val player = MediaPlayer()
                 player.setDataSource(applicationContext, uri)
-                // Target the renderer's input Surface (backed by a
-                // SurfaceTexture), not holder.surface directly. MediaPlayer
-                // decodes into that texture; VideoFrameRenderer draws it to
-                // holder.surface itself with real Fill/Fit crop/letterbox
-                // math, since setVideoScalingMode() has no effect on a
-                // WallpaperService Engine's surface (issue #1) — kept below
-                // only as an intentional no-op fallback, see comment there.
-                val inputSurface = renderer?.getVideoInputSurface()
-                if (inputSurface != null) {
-                    player.setSurface(inputSurface)
-                } else {
-                    // Renderer not ready yet (still initializing on the
-                    // render thread, or failed to start) — fall back to the
-                    // raw surface so video still plays, just without
-                    // crop/fit support, rather than showing nothing.
-                    Log.w(TAG, "Renderer not ready — falling back to raw surface (no crop/fit)")
-                    player.setSurface(holder.surface)
-                }
+                // The decoder's frames go straight to the wallpaper surface, and
+                // the crop scaling mode scales them to cover it, cutting off
+                // whatever sticks out (a centre crop). Measured on a Pixel 9a:
+                // correct for clips that are stored upright. A clip that is
+                // stored sideways with a rotation flag comes out distorted,
+                // because the crop is computed from the size before rotation.
+                player.setSurface(holder.surface)
+                player.setVideoScalingMode(MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING)
                 player.isLooping = true
                 player.setVolume(0f, 0f) // wallpapers should be silent
                 player.setOnPreparedListener {
                     consecutiveErrorRetries = 0
                     updatePlayback()
-                    startDrawLoopIfVisible()
                 }
                 player.setOnErrorListener { _, what, extra ->
                     Log.e(TAG, "MediaPlayer error: what=$what extra=$extra")
@@ -328,29 +218,6 @@ class VideoWallpaperService : WallpaperService() {
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Could not start or pause the player", e)
             }
-        }
-
-        /**
-         * Posts a single redraw if we're visible. Normal frame updates are
-         * driven by VideoFrameRenderer's onFrameAvailableListener now, not
-         * this — this exists only for the cases where the screen needs a
-         * redraw but a new video frame hasn't necessarily arrived: becoming
-         * visible again (the last frame may be stale/never drawn at the
-         * current size) and after preparePlayer's onPreparedListener fires
-         * (first frame may already be available by then). Safe to call
-         * repeatedly; each call just posts one more draw.
-         */
-        private fun startDrawLoopIfVisible() {
-            if (!visible) return
-            renderHandler?.post(drawFrameRunnable)
-        }
-
-        /** No-op now that drawing is event-driven rather than a loop —
-         * kept so call sites (onVisibilityChanged) don't need to change,
-         * and as a hook if a pending one-shot draw ever needs cancelling.
-         */
-        private fun stopDrawLoop() {
-            renderHandler?.removeCallbacks(drawFrameRunnable)
         }
 
         private fun releasePlayer() {
