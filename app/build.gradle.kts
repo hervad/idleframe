@@ -16,8 +16,12 @@ android {
 
     buildTypes {
         release {
+            // No shrinking: the APK is small, and unshrunk code is easier to compare with the source.
             isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Keep the commit hash out of the APK, so the same source always gives the same bytes.
+            vcsInfo {
+                include = false
+            }
         }
     }
 
@@ -26,10 +30,11 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // No encrypted list of dependencies inside the APK: nobody but Google can read that block.
     dependenciesInfo {
-       includeInApk = false
-       includeInBundle = false
-   }
+        includeInApk = false
+        includeInBundle = false
+    }
 }
 
 dependencies {
