@@ -1,0 +1,12 @@
+# Store text with LF in the repository on every platform, so builds on Windows and Linux
+# start from identical bytes.
+* text=auto eol=lf
+
+# Windows batch files need CRLF in the working tree.
+*.bat text eol=crlf
+
+# Never touch binaries.
+*.jar binary
+*.png binary
+*.jpg binary
+*.apk binary
