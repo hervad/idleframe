@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout
+<!-- From Android 15 the app is drawn behind the status and navigation bars. The outer frame
+     takes the bars' sizes as its padding; the inner layout keeps the screen's own margins. -->
+<FrameLayout
     xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true"
+    android:fitsSystemWindows="true">
+
+<LinearLayout
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
     android:orientation="vertical"
     android:paddingStart="20dp"
     android:paddingEnd="20dp"
@@ -72,3 +78,5 @@
         android:textColor="@color/text_primary" />
 
 </LinearLayout>
+
+</FrameLayout>

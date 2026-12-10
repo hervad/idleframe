@@ -2,8 +2,6 @@
 <resources>
     <!-- Android's own dark Material theme; no support library. -->
     <style name="Theme.VideoWallpaper" parent="android:Theme.Material.NoActionBar">
-        <item name="android:statusBarColor">@color/background</item>
-        <item name="android:navigationBarColor">@color/background</item>
         <item name="android:windowBackground">@color/background</item>
         <item name="android:colorPrimary">@color/accent</item>
         <item name="android:colorAccent">@color/accent</item>

@@ -49,9 +49,8 @@ class MainActivity : Activity() {
     }
 
     /** The installed app's own versionName, so the on-screen label can't drift from build.gradle.kts. */
-    @Suppress("DEPRECATION")
     private fun appVersionName(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName ?: ""
     } catch (e: PackageManager.NameNotFoundException) {
         ""
     }
