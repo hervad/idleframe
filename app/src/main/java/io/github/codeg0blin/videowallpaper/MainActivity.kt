@@ -5,12 +5,8 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.SharedPreferences
-import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
-import android.view.View
-import android.view.Gravity
-import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -18,25 +14,18 @@ import androidx.preference.PreferenceManager
 import io.github.codeg0blin.videowallpaper.R
 import io.github.codeg0blin.videowallpaper.VideoWallpaperService
 import io.github.codeg0blin.videowallpaper.databinding.ActivityMainBinding
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 /**
- * Lets the user pick a video, preview it, and set it as a live wallpaper
- * via the system's live-wallpaper picker. The picture always fills the
- * screen; the preview is cropped the same way. Live wallpapers apply to both home and
- * lock screen simultaneously — Android does not support independent
- * live wallpapers per surface.
+ * Lets the user pick a video and set it as a live wallpaper via the
+ * system's live-wallpaper picker, which shows its own live preview before
+ * anything is applied. Live wallpapers apply to both home and lock screen
+ * unless the picker is told otherwise.
  */
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: SharedPreferences
     private var selectedVideoUri: Uri? = null
-
-    // Current preview MediaPlayer, captured so the preview can be cropped
-    // from the video's real size.
-    private var previewPlayer: MediaPlayer? = null
 
     private val pickVideoLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -50,12 +39,6 @@ class MainActivity : AppCompatActivity() {
         binding.versionText.text = getString(R.string.version_format, appVersionName())
 
         prefs = PreferenceManager.getDefaultSharedPreferences(this)
-        binding.previewFrame.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
-                applyCropToVideoPreview()
-            }
-        }
-
         restoreSelection()
 
         binding.pickButton.setOnClickListener {
@@ -96,7 +79,7 @@ class MainActivity : AppCompatActivity() {
         // A GIF saved by an earlier version is not played any more: treat as no selection.
         if (stillGranted && !GifFiles.looksLikeGif(contentResolver, uri)) {
             selectedVideoUri = uri
-            showVideoPreview(uri)
+            showSelected()
         }
     }
 
@@ -132,56 +115,11 @@ class MainActivity : AppCompatActivity() {
 
         selectedVideoUri = uri
         prefs.edit().putString(VideoWallpaperService.Companion.PREF_VIDEO_URI, uri.toString()).apply()
-        showVideoPreview(uri)
+        showSelected()
     }
 
-    // --- Video preview crop ------------------------------------------------
-
-    /**
-     * Makes the video preview fill its card the way the wallpaper fills the
-     * screen. VideoView always fits the whole picture inside its own bounds,
-     * so rather than replacing it, we size the view itself to the smallest
-     * size that covers the card, and the card (the parent frame) clips
-     * whatever sticks out. The size keeps the video's aspect ratio, so
-     * VideoView adds no letterboxing of its own. Does nothing until the
-     * player knows the video's size and the frame has been laid out.
-     */
-    private fun applyCropToVideoPreview() {
-        val player = previewPlayer ?: return
-        val frame = binding.previewFrame
-        val videoW = try { player.videoWidth } catch (e: IllegalStateException) { 0 }
-        val videoH = try { player.videoHeight } catch (e: IllegalStateException) { 0 }
-        val frameW = frame.width
-        val frameH = frame.height
-        if (videoW <= 0 || videoH <= 0 || frameW <= 0 || frameH <= 0) return
-
-        val scaleX = frameW.toFloat() / videoW
-        val scaleY = frameH.toFloat() / videoH
-        val scale = max(scaleX, scaleY)
-        val width = (videoW * scale).roundToInt()
-        val height = (videoH * scale).roundToInt()
-
-        val params = binding.previewVideo.layoutParams as? FrameLayout.LayoutParams ?: return
-        if (params.width != width || params.height != height || params.gravity != Gravity.CENTER) {
-            params.width = width
-            params.height = height
-            params.gravity = Gravity.CENTER
-            binding.previewVideo.layoutParams = params
-        }
-    }
-
-    private fun showVideoPreview(uri: Uri) {
-        binding.noVideoText.visibility = View.GONE
-        binding.previewVideo.visibility = View.VISIBLE
-        binding.previewVideo.setVideoURI(uri)
-        binding.previewVideo.setOnPreparedListener { mp ->
-            mp.isLooping = true
-            mp.setVolume(0f, 0f)
-            previewPlayer = mp
-            applyCropToVideoPreview()
-            binding.previewVideo.start()
-        }
-
+    private fun showSelected() {
+        binding.statusText.setText(R.string.video_selected)
         binding.setWallpaperButton.isEnabled = true
     }
 
@@ -202,25 +140,5 @@ class MainActivity : AppCompatActivity() {
         } else {
             Toast.makeText(this, getString(R.string.error_live_wallpaper_unavailable), Toast.LENGTH_LONG).show()
         }
-    }
-
-    override fun onResume() {
-        super.onResume()
-        selectedVideoUri?.let {
-            if (!binding.previewVideo.isPlaying) {
-                binding.previewVideo.start()
-            }
-        }
-    }
-
-    override fun onPause() {
-        super.onPause()
-        if (binding.previewVideo.isPlaying) {
-            binding.previewVideo.pause()
-        }
-        // previewPlayer is deliberately kept: VideoView reuses the same
-        // MediaPlayer when the activity resumes. If VideoView does release its
-        // player (surface destroyed), its prepared listener runs again and
-        // replaces this reference.
     }
 }
