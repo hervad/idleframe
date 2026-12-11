@@ -90,12 +90,25 @@ class VideoWallpaperService : WallpaperService() {
             super.onSurfaceCreated(holder)
             currentHolder = holder
             consecutiveErrorRetries = 0
+            // A hidden preview gets its player when it becomes visible.
+            if (isPreview && !visible) return
             preparePlayer(holder)
         }
 
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
             if (isVisible) startListening() else stopListening()
+            if (isPreview) {
+                // The preview in the system's wallpaper picker gives its decoder back
+                // while hidden, so it never holds a second one next to the wallpaper
+                // itself. The real wallpaper keeps its decoder, paused, so that it
+                // resumes at once.
+                if (!isVisible) {
+                    releasePlayer()
+                } else if (mediaPlayer == null) {
+                    currentHolder?.let { preparePlayer(it) }
+                }
+            }
             // Start and pause only through updatePlayback(), never directly.
             updatePlayback()
         }
