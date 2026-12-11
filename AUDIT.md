@@ -7,7 +7,9 @@ What every remaining file does, what it touches, and what is still wrong with it
 - **Date:** 2026-12-11.
 - **Method:** every line of every file below was read. Claims about the built app were checked on the debug
   APK with `aapt2` and by listing its contents. Android lint was run.
-- **Not covered:** behaviour on a phone. This state has been built and unit-tested but not yet installed.
+- **Not covered by the audit itself:** behaviour on a phone. The build was first run on a Pixel 9a afterwards,
+  on 2026-12-11: it plays, pauses while hidden and crops correctly, and finding A3 shows in the log at every
+  engine start (player error -38, then a retry).
 - **Since the audit:** the build was hardened (section "Build hardening after the audit"), the fork was
   renamed to Idleframe (package `io.github.hervad.idleframe`), the GIF decoder got two limits (finding A11),
   and `PlaybackRule.kt` was added: one pure function, not called yet.
