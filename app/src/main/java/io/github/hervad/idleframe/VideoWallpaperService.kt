@@ -182,6 +182,12 @@ class VideoWallpaperService : WallpaperService() {
                     if (mediaPlayer !== player) return@setOnPreparedListener
                     consecutiveErrorRetries = 0
                     prepared = true
+                    if (!PlaybackRule.shouldPlay(visible, batterySaver, thermalStatus)) {
+                        // A new surface is black until a frame is drawn. When playback is
+                        // not allowed right now, one seek to the start puts the first
+                        // frame up, so a paused wallpaper shows a picture.
+                        player.seekTo(0)
+                    }
                     updatePlayback()
                 }
                 player.setOnErrorListener { _, what, extra ->
