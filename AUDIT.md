@@ -123,6 +123,8 @@ Done on 2026-12-11, in the commits after `caf46df`.
 | All app data excluded from cloud backup and device transfer | The lint warning about backup is gone |
 | Reproducible release build | Two clean builds gave the same unsigned APK, SHA-256 `98d26197…c3d9ba`, 2.1 MB |
 | Dependency verification by SHA-256 | A clean build passes; with one checksum altered on purpose, the build stopped with "Dependency verification failed" |
+| The list of checksums is complete | A fresh clone with an empty Gradle cache first failed: six build files were not listed, because Gradle neither asks for nor records them when other files are already cached. They were added, each compared with a second mirror. The fresh clone then built, passed `scripts/check.sh --reproducible` and gave the same release APK as the working folder. |
+| The checks can fail | With a permission planted in the manifest, and with a network call planted in a source file, `scripts/check.sh` stopped with the matching message |
 | `scripts/check.sh` | Passes, including the two-build comparison |
 | GitHub Actions workflow | **Not run.** The branch has not been pushed. |
 
@@ -132,8 +134,8 @@ Limits of these checks:
   Windows PC. They prove that later downloads are the same files, not that the first ones were genuine.
 - The list was generated on Windows. The Linux build of `aapt2` was added by hand; a Linux build may still ask
   for a file that is not listed.
-- The reproducibility check compared two builds on the same PC. A Windows build and a Linux build have not
-  been compared.
+- The reproducibility check compared builds on the same PC: two in one folder, and one in a fresh clone in
+  another folder with its own Gradle cache. A Windows build and a Linux build have not been compared.
 
 ## What the built app contains
 

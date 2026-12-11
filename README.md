@@ -85,6 +85,11 @@ updating a dependency, regenerate the list and read the difference:
 ./gradlew --write-verification-metadata sha256 clean assembleDebug assembleRelease testDebugUnitTest lintDebug
 ```
 
+Gradle records only the files it downloads during that run, so a list written with a filled cache can miss
+some. Before trusting a new list, build once with an empty cache: set `GRADLE_USER_HOME` to a new, empty
+folder and run `scripts/check.sh` in a fresh clone. A file the build names as failing verification is added
+to the list by hand, after comparing its SHA-256 with a second source.
+
 ## Privacy
 
 The app has no permissions and no network code. It stores two things in its own storage on the phone: a copy
