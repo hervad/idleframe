@@ -32,6 +32,33 @@ class PlaybackRuleTest {
     }
 
     @Test
+    fun anEngineSetForOneScreenPlaysOnlyWhileThatScreenShows() {
+        // Written out by hand: which engine plays when everything else allows it.
+        val playing = setOf(
+            PlaybackRule.Screens.BOTH to false,
+            PlaybackRule.Screens.BOTH to true,
+            PlaybackRule.Screens.HOME_ONLY to false,
+            PlaybackRule.Screens.LOCK_ONLY to true
+        )
+        var checked = 0
+        for (screens in PlaybackRule.Screens.values()) {
+            for (locked in listOf(true, false)) {
+                assertEquals(
+                    "screens=$screens locked=$locked",
+                    (screens to locked) in playing,
+                    PlaybackRule.shouldPlay(true, false, 0, screens, locked)
+                )
+                // Nothing about screens can make a hidden, saving or hot wallpaper play.
+                assertFalse(PlaybackRule.shouldPlay(false, false, 0, screens, locked))
+                assertFalse(PlaybackRule.shouldPlay(true, true, 0, screens, locked))
+                assertFalse(PlaybackRule.shouldPlay(true, false, 3, screens, locked))
+                checked++
+            }
+        }
+        assertEquals(6, checked)
+    }
+
+    @Test
     fun aStatusHotterThanAnyKnownOnePauses() {
         assertFalse(PlaybackRule.shouldPlay(visible = true, batterySaver = false, thermalStatus = 7))
     }

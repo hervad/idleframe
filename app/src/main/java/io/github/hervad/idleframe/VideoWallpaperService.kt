@@ -1,6 +1,8 @@
 // Modified from codeg0blin/video-live-wallpaper v1.3.0 (Apache-2.0). See CHANGES.md.
 package io.github.hervad.idleframe
 
+import android.app.KeyguardManager
+import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -28,9 +30,10 @@ import android.view.SurfaceHolder
  * this app, and everything in this file runs on the main thread.
  *
  * Whether the video plays is decided by [PlaybackRule] alone: the wallpaper
- * must be visible, Battery Saver off and the phone not hot. The engine listens
- * for Battery Saver and thermal changes only while it is visible, so nothing
- * wakes the app while the wallpaper is hidden.
+ * must be visible, Battery Saver off and the phone not hot, and an engine set
+ * for one screen only plays only while that screen shows. The engine listens
+ * for Battery Saver, thermal and unlock changes only while it is visible, so
+ * nothing wakes the app while the wallpaper is hidden.
  *
  * When the player fails, or starts without the picture moving, the engine
  * prepares a new one after a short wait, a few times at most, and tries afresh
@@ -78,12 +81,18 @@ class VideoWallpaperService : WallpaperService() {
         // below, which are registered only while it is visible.
         private var batterySaver = false
         private var thermalStatus = PowerManager.THERMAL_STATUS_NONE
+        private var locked = false
         private var listening = false
         private lateinit var powerManager: PowerManager
+        private lateinit var keyguardManager: KeyguardManager
 
-        private val batterySaverReceiver = object : BroadcastReceiver() {
+        private val stateReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                batterySaver = powerManager.isPowerSaveMode
+                when (intent.action) {
+                    PowerManager.ACTION_POWER_SAVE_MODE_CHANGED -> batterySaver = powerManager.isPowerSaveMode
+                    // Sent when the lock screen goes away.
+                    Intent.ACTION_USER_PRESENT -> locked = false
+                }
                 updatePlayback()
             }
         }
@@ -100,6 +109,7 @@ class VideoWallpaperService : WallpaperService() {
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             powerManager = getSystemService(PowerManager::class.java)
+            keyguardManager = getSystemService(KeyguardManager::class.java)
             prefs = prefs(this@VideoWallpaperService)
             prefs?.registerOnSharedPreferenceChangeListener(this)
         }
@@ -129,6 +139,12 @@ class VideoWallpaperService : WallpaperService() {
                 currentHolder?.let { preparePlayer(it) }
             }
             // Start and pause only through updatePlayback(), never directly.
+            updatePlayback()
+        }
+
+        /** Android tells the engine that the screens it is set for have changed. */
+        override fun onWallpaperFlagsChanged(which: Int) {
+            super.onWallpaperFlagsChanged(which)
             updatePlayback()
         }
 
@@ -185,7 +201,7 @@ class VideoWallpaperService : WallpaperService() {
                     // A callback from a player that was released meanwhile is ignored.
                     if (mediaPlayer !== player) return@setOnPreparedListener
                     prepared = true
-                    if (!PlaybackRule.shouldPlay(visible, batterySaver, thermalStatus)) {
+                    if (!shouldPlay()) {
                         // A new surface is black until a frame is drawn. When playback is
                         // not allowed right now, one seek to the start puts the first
                         // frame up, so a paused wallpaper shows a picture.
@@ -221,7 +237,7 @@ class VideoWallpaperService : WallpaperService() {
         private fun updatePlayback() {
             val player = mediaPlayer ?: return
             if (!prepared) return
-            val shouldPlay = PlaybackRule.shouldPlay(visible, batterySaver, thermalStatus)
+            val shouldPlay = shouldPlay()
             try {
                 if (shouldPlay && !started) {
                     player.start()
@@ -235,6 +251,26 @@ class VideoWallpaperService : WallpaperService() {
                 }
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Could not start or pause the player: ${e.javaClass.simpleName}")
+            }
+        }
+
+        private fun shouldPlay(): Boolean =
+            PlaybackRule.shouldPlay(visible, batterySaver, thermalStatus, screens(), locked)
+
+        /**
+         * Which screens this engine was set for. Set for home and lock screen
+         * together, Android runs one engine for both. Set separately, it runs two.
+         * It normally hides the one whose screen is not showing, but on a Pixel 9a
+         * both were once measured playing on the home screen. With this, only one
+         * plays whatever Android reports.
+         */
+        private fun screens(): PlaybackRule.Screens {
+            if (isPreview) return PlaybackRule.Screens.BOTH
+            val both = WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
+            return when (wallpaperFlags and both) {
+                WallpaperManager.FLAG_SYSTEM -> PlaybackRule.Screens.HOME_ONLY
+                WallpaperManager.FLAG_LOCK -> PlaybackRule.Screens.LOCK_ONLY
+                else -> PlaybackRule.Screens.BOTH
             }
         }
 
@@ -289,19 +325,20 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         /**
-         * Reads Battery Saver and the thermal status once and follows their
-         * changes from then on. Called when the wallpaper becomes visible.
+         * Reads Battery Saver, the thermal status and whether the phone is locked
+         * once, and follows their changes from then on. Called when the wallpaper
+         * becomes visible. Locking needs no listener: the screen goes off first,
+         * which hides the wallpaper, and the state is read again when it shows.
          */
         private fun startListening() {
             if (listening) return
             batterySaver = powerManager.isPowerSaveMode
             thermalStatus = powerManager.currentThermalStatus
-            // Only Android itself can send this broadcast; no other app has to reach the receiver.
-            registerReceiver(
-                batterySaverReceiver,
-                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
-                Context.RECEIVER_NOT_EXPORTED
-            )
+            locked = keyguardManager.isKeyguardLocked
+            // Only Android itself can send these broadcasts; no other app has to reach the receiver.
+            val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            filter.addAction(Intent.ACTION_USER_PRESENT)
+            registerReceiver(stateReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
             powerManager.addThermalStatusListener(mainExecutor, thermalListener)
             listening = true
         }
@@ -309,7 +346,7 @@ class VideoWallpaperService : WallpaperService() {
         /** Stops following them. Called when the wallpaper is hidden or the engine ends. */
         private fun stopListening() {
             if (!listening) return
-            unregisterReceiver(batterySaverReceiver)
+            unregisterReceiver(stateReceiver)
             powerManager.removeThermalStatusListener(thermalListener)
             listening = false
         }
