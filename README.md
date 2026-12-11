@@ -1,6 +1,6 @@
 # Idleframe
 
-A live wallpaper for Android that loops one muted video and does nothing when it is not on screen.
+A live wallpaper for Android that loops one muted video or GIF and does nothing when it is not on screen.
 
 Idleframe is a personal fork of [Video Live Wallpaper](https://github.com/codeg0blin/video-live-wallpaper)
 by codeg0blin, starting from version 1.3.0. It has three aims:
@@ -14,7 +14,9 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 
 ## What it does
 
-- You choose a video with Android's file picker and set it through Android's own wallpaper picker.
+- You choose a video or a GIF with Android's file picker and set it through Android's own wallpaper picker.
+- A GIF is converted to video once, when you choose it, and then plays like any video: with the phone's
+  hardware decoder, and with no GIF data read while the wallpaper runs.
 - The app keeps its own copy of the video, without the sound track. The original file can be moved or
   deleted afterwards, and the app holds no permission to read it.
 - It says so when a video is not ideal (10-bit, more pixels than the screen, more than 30 frames per second)
@@ -32,7 +34,6 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 
 | Limit | Planned |
 | --- | --- |
-| GIFs are refused | They will be converted to video once, when the file is chosen |
 | A video stored sideways with a rotation flag is refused. Phone cameras store portrait recordings this way. | Not decided. Until then, store it upright on a computer: `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4` |
 | Set separately for home screen and lock screen, two players can run at once | Only the one on screen plays |
 

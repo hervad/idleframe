@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Idleframe</string>
-    <string name="wallpaper_description">Plays your chosen video as a live wallpaper</string>
+    <string name="wallpaper_description">Plays your chosen video or GIF as a live wallpaper</string>
     <string name="title">Idleframe</string>
-    <string name="subtitle">Pick a video and set it as your wallpaper. Live wallpapers apply to both home and lock screen.</string>
-    <string name="pick_video">Choose Video</string>
+    <string name="subtitle">Pick a video or a GIF and set it as your wallpaper. Live wallpapers apply to both home and lock screen.</string>
+    <string name="pick_video">Choose Video or GIF</string>
     <string name="no_video_selected">No video selected</string>
-    <string name="importing">Importing the video…</string>
+    <string name="importing">Importing…</string>
     <string name="clip_summary">%1$d × %2$d, %3$s frames per second, %4$s seconds</string>
     <string name="clip_repeats">Stored as %1$d repeats, so that it restarts less often.</string>
     <string name="kept_previous">The video chosen before was kept:</string>
@@ -22,7 +22,7 @@
     <string name="select_video_first">Please choose a video first</string>
     <string name="error_live_wallpaper_unavailable">Live wallpapers aren\'t supported on this device</string>
     <string name="error_no_file_picker">No file picker is available on this device</string>
-    <string name="error_gif_not_supported">GIFs are not supported in this version.</string>
+    <string name="refuse_gif">This GIF is damaged, a still picture, or too large to convert.</string>
     <string name="version_format">v%1$s</string>
 
 </resources>

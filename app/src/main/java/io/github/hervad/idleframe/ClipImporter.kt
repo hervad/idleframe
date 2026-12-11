@@ -15,10 +15,11 @@ import java.nio.ByteBuffer
 /**
  * Turns the file the user chose into the one private file the wallpaper plays.
  *
- * Only the video track is copied, without re-encoding, into the app's own
- * storage. That leaves the audio behind (a muted track would still be decoded),
- * and the wallpaper no longer depends on the original file or on a permission
- * to read it.
+ * Of a video, only the video track is copied, without re-encoding, into the
+ * app's own storage. That leaves the audio behind (a muted track would still be
+ * decoded), and the wallpaper no longer depends on the original file or on a
+ * permission to read it. A GIF is converted to video by [GifConverter] and
+ * stored the same way.
  *
  * [import] blocks while it reads and writes files: call it off the main thread.
  */
@@ -32,7 +33,7 @@ internal object ClipImporter {
         class Refused(val reason: Reason) : Result()
     }
 
-    enum class Reason { GIF, NO_VIDEO, ROTATED, TOO_LARGE, FAILED }
+    enum class Reason { GIF_UNUSABLE, NO_VIDEO, ROTATED, TOO_LARGE, FAILED }
 
     private const val TAG = "ClipImporter"
     private const val CLIP_FILE = "clip.mp4"
@@ -71,9 +72,50 @@ internal object ClipImporter {
      */
     @Synchronized
     fun import(context: Context, uri: Uri, prefs: SharedPreferences): Result {
-        if (GifFiles.looksLikeGif(context.contentResolver, uri)) return Result.Refused(Reason.GIF)
-
         val temp = File(context.filesDir, TEMP_FILE)
+        // Decided by the file's first bytes, not by its name or declared type.
+        return if (GifFiles.looksLikeGif(context.contentResolver, uri)) {
+            importGif(context, uri, prefs, temp)
+        } else {
+            importVideo(context, uri, prefs, temp)
+        }
+    }
+
+    private fun importGif(context: Context, uri: Uri, prefs: SharedPreferences, temp: File): Result {
+        return try {
+            val bytes = GifFiles.readBytes(context.contentResolver, uri)
+            val converted = GifConverter.convert(bytes, temp)
+            store(context, prefs, temp, converted.info, converted.repeats)
+        } catch (e: GifFormatException) {
+            // Not a usable GIF, or over the limits on size, frame count or total work.
+            Result.Refused(Reason.GIF_UNUSABLE)
+        } catch (e: OutOfMemoryError) {
+            Result.Refused(Reason.GIF_UNUSABLE)
+        } catch (e: Exception) {
+            Log.w(TAG, "GIF import failed: ${e.javaClass.simpleName}")
+            Result.Refused(Reason.FAILED)
+        } finally {
+            temp.delete() // gone already after a successful rename
+        }
+    }
+
+    /** Puts the new file in place of the old one in one step, then tells the engines. */
+    private fun store(context: Context, prefs: SharedPreferences, temp: File, info: ClipInfo, repeats: Int): Result {
+        if (!temp.renameTo(clipFile(context))) return Result.Refused(Reason.FAILED)
+        prefs.edit()
+            .putLong(PREF_CLIP_VERSION, System.currentTimeMillis())
+            .putString(PREF_MIME, info.mime)
+            .putInt(PREF_WIDTH, info.width)
+            .putInt(PREF_HEIGHT, info.height)
+            .putLong(PREF_DURATION_MS, info.durationMs)
+            .putFloat(PREF_FPS, info.framesPerSecond.toFloat())
+            .putBoolean(PREF_TEN_BIT, info.tenBit)
+            .putInt(PREF_REPEATS, repeats)
+            .commit()
+        return Result.Imported(info, repeats)
+    }
+
+    private fun importVideo(context: Context, uri: Uri, prefs: SharedPreferences, temp: File): Result {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var muxerStarted = false
@@ -149,19 +191,7 @@ internal object ClipImporter {
                 tenBit = isTenBit(format)
             )
 
-            // Put the new file in place of the old one in one step, then tell the engines.
-            if (!temp.renameTo(clipFile(context))) return Result.Refused(Reason.FAILED)
-            prefs.edit()
-                .putLong(PREF_CLIP_VERSION, System.currentTimeMillis())
-                .putString(PREF_MIME, info.mime)
-                .putInt(PREF_WIDTH, info.width)
-                .putInt(PREF_HEIGHT, info.height)
-                .putLong(PREF_DURATION_MS, info.durationMs)
-                .putFloat(PREF_FPS, info.framesPerSecond.toFloat())
-                .putBoolean(PREF_TEN_BIT, info.tenBit)
-                .putInt(PREF_REPEATS, repeats)
-                .commit()
-            return Result.Imported(info, repeats)
+            return store(context, prefs, temp, info, repeats)
         } catch (e: Exception) {
             // Unreadable file, a kind of video the MP4 writer does not take, no space left.
             Log.w(TAG, "Import failed: ${e.javaClass.simpleName}")

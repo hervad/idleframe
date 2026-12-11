@@ -24,7 +24,7 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | Playback speed slider | The clip always plays at normal speed. This also removes a start, set-speed, pause sequence that ran while the wallpaper was hidden. |
 | Fit mode | The clip always fills the screen. |
 | In-app preview (`VideoView`, `GifPreview.kt`) | The system wallpaper picker already shows a live preview before anything is applied. |
-| Runtime GIF playback (`GifPlayer.kt`, the renderer's bitmap path) | GIFs were decoded frame by frame inside the long-running wallpaper service. They will return as a one-time conversion to video when the file is chosen. **Until then this fork does not play GIFs.** |
+| Runtime GIF playback (`GifPlayer.kt`, the renderer's bitmap path) | GIFs were decoded frame by frame inside the long-running wallpaper service. They are now converted to video once, when the file is chosen (`GifConverter.kt`). |
 | OpenGL renderer (`VideoFrameRenderer.kt`, 798 lines) and its render thread | The decoder now writes straight to the wallpaper surface, and Android's crop scaling mode fills the screen. Measured on a Pixel 9a: the same centre crop for clips stored upright, about 130 MB less memory, a third of the CPU time. |
 | AndroidX and Material (7 libraries), view binding | The settings screen is built from Android's own widgets. The libraries also added a permission to the merged manifest; without them the app declares none. |
 
@@ -55,10 +55,12 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | Import: the chosen file's video track is copied, without re-encoding, into the app's storage, on a background thread; the wallpaper plays only that copy | No audio is decoded; the original can be moved or deleted; no lasting permission is held; no file is opened on the main thread |
 | Import refuses clips with a rotation flag and warns about 10-bit, oversized and fast clips | Direct output shows rotated clips distorted; the others cost battery or risk a freeze |
 | Clips shorter than 5 seconds are stored as repeats of at least 10 seconds | Every restart of a loop holds the picture for a frame or two |
+| A GIF is converted to H.264 video at import, each frame keeping its own delay; the phone's default encoder is tried first, then Android's software encoder | One playback path for videos and GIFs; no GIF parsing in the wallpaper service |
 
 ## Known limits of the current state
 
-- **GIFs are refused** at the picker until the converter exists.
+- **A GIF with a single frame is refused**, as are GIFs over 50 MB, over 2,000 frames or with a canvas over
+  4 million pixels. Transparent areas become black.
 - **A clip stored sideways with a rotation flag is refused.** Phone cameras store portrait recordings this
   way. Upstream's renderer corrected it; direct output cannot. Store such a clip upright on a computer, for
   example with `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4`.
@@ -87,7 +89,7 @@ screenshots). It describes upstream's app and its features, and this fork is not
 
 `GifDecoder.kt` gained limits on the frame count and on the pixels of all frames together, and
 `GifDecoderTest.kt` tests for them and for randomly damaged files. `GifFiles.kt` changed only in its package
-line. New: `PlaybackRule.kt`, `ClipRules.kt`, `ClipImporter.kt` and the tests `PlaybackRuleTest.kt` and
+line. New: `PlaybackRule.kt`, `ClipRules.kt`, `ClipImporter.kt`, `GifConverter.kt` and the tests `PlaybackRuleTest.kt` and
 `ClipRulesTest.kt`. All Kotlin files moved
 from the package `io.github.codeg0blin.videowallpaper` to `io.github.hervad.idleframe`.
 

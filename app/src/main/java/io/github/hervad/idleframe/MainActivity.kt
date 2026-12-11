@@ -17,7 +17,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Lets the user pick a video and set it as a live wallpaper via the
+ * Lets the user pick a video or a GIF and set it as a live wallpaper via the
  * system's live-wallpaper picker, which shows its own live preview before
  * anything is applied. Live wallpapers apply to both home and lock screen
  * unless the picker is told otherwise.
@@ -90,14 +90,15 @@ class MainActivity : Activity() {
     // --- Video selection -------------------------------------------------
 
     /**
-     * Opens the system file picker for videos. The picker runs in its own
+     * Opens the system file picker for videos and GIFs. The picker runs in its own
      * process and hands back a link to the one file the user chose, which is
      * why the app needs no storage permission.
      */
     private fun launchFilePicker() {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE)
-            .setType("video/*")
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "image/gif"))
         try {
             startActivityForResult(intent, REQUEST_PICK_VIDEO)
         } catch (e: ActivityNotFoundException) {
@@ -181,7 +182,7 @@ class MainActivity : Activity() {
     }
 
     private fun refusalText(reason: ClipImporter.Reason): String = when (reason) {
-        ClipImporter.Reason.GIF -> getString(R.string.error_gif_not_supported)
+        ClipImporter.Reason.GIF_UNUSABLE -> getString(R.string.refuse_gif)
         ClipImporter.Reason.NO_VIDEO -> getString(R.string.refuse_no_video)
         ClipImporter.Reason.ROTATED -> getString(R.string.refuse_rotated)
         ClipImporter.Reason.TOO_LARGE ->
