@@ -172,7 +172,7 @@ class VideoWallpaperService : WallpaperService() {
             val uri = try {
                 Uri.parse(uriString)
             } catch (e: Exception) {
-                Log.e(TAG, "Stored video URI was malformed", e)
+                Log.e(TAG, "The saved link could not be read: ${e.javaClass.simpleName}")
                 return
             }
             // Confirm we still hold read permission before touching MediaPlayer.
@@ -185,7 +185,7 @@ class VideoWallpaperService : WallpaperService() {
                     it.uri == uri && it.isReadPermission
                 }
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to check persisted URI permissions", e)
+                Log.e(TAG, "Could not check the read permission: ${e.javaClass.simpleName}")
                 false
             }
             if (!stillGranted) {
@@ -269,7 +269,7 @@ class VideoWallpaperService : WallpaperService() {
                     cancelProgressCheck()
                 }
             } catch (e: IllegalStateException) {
-                Log.w(TAG, "Could not start or pause the player", e)
+                Log.w(TAG, "Could not start or pause the player: ${e.javaClass.simpleName}")
             }
         }
 
@@ -365,6 +365,10 @@ class VideoWallpaperService : WallpaperService() {
         }
     }
 
+    // Logging rule for this app: never pass an exception object or a file link to Log.
+    // An exception's message can contain the link of the user's file, and the system log
+    // can be read by other tools. Log the kind of exception instead. scripts/check.sh
+    // enforces this.
     companion object {
         private const val TAG = "VideoWallpaperService"
         private const val MAX_RETRIES = 3

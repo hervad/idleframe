@@ -11,6 +11,7 @@
 #   3. the APK contains no code besides the app's own and Kotlin's standard library
 #   4. the APK contains no native library
 #   5. the sources use no network, process-spawning, class-loading or WebView API
+#   6. no log call is given an exception object, and no message contains a file link
 #
 # Needs JAVA_HOME (JDK 17) and ANDROID_HOME (the Android SDK folder).
 set -euo pipefail
@@ -66,6 +67,12 @@ ok "no native libraries"
 forbidden='java\.net\.|javax\.net\.|HttpURLConnection|URLConnection|\bSocket\b|Runtime\.getRuntime|ProcessBuilder|DexClassLoader|PathClassLoader|Class\.forName|System\.load|WebView'
 if grep -rnE "$forbidden" app/src/main; then fail "a forbidden API is used in the sources (lines above)"; fi
 ok "no network, process, class-loading or WebView API in the sources"
+
+# 6. Logs. An exception's message can contain the link of the user's file, so a log call gets
+#    the kind of exception, never the exception itself, and no text is built from a link.
+leaky='Log\.[a-z]+\([^()]*,[[:space:]]*(e|t|ex|error|throwable)\)|\$\{?uri'
+if grep -rnE "$leaky" app/src/main/java; then fail "a log call or message may contain a file link (lines above)"; fi
+ok "no exception objects or file links in logs"
 
 # Optional: the release build must be reproducible.
 if [ "${1:-}" = "--reproducible" ]; then

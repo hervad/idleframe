@@ -156,7 +156,7 @@ Checked on the debug APK of the audited commit:
 | A4 | The audio track is decoded although the volume is zero | Service | N1 | Store the clip without audio at import |
 | A5 | The wallpaper depends on the original file: moving or deleting it breaks playback, and grants for earlier files are never given back | Both | N6 | Copy the clip into private storage at import |
 | A6 | File access on the main thread: sniffing six bytes and opening the file for the player. A slow provider, such as cloud storage, can freeze the screen or the wallpaper. | Both, `GifFiles` | | The wallpaper plays only the private copy; import runs off the main thread |
-| A7 | A logged exception, or the error text in `GifFiles.readBytes`, can contain the file's link | Service, `GifFiles` | S6 | No file names or links in logs |
+| A7 | **Fixed.** A logged exception, or the error text in `GifFiles.readBytes`, could contain the file's link. | Service, `GifFiles` | S6 | Logs get the kind of exception only; `scripts/check.sh` fails if an exception object or a link is passed to a log. |
 | A8 | **Partly fixed.** Playback now pauses under Battery Saver and at thermal status SEVERE or hotter (checked on the phone). The picker's preview now releases its decoder while hidden (checked: two players became one). Still open: two engines can play at once when home and lock screen are set separately. | Service | | The two-engine guard |
 | A9 | **Fixed.** A new surface stayed black until playback first started. | Service | | One seek to the first frame when the player is ready but not allowed to play. Checked on the phone with Battery Saver on. |
 | A10 | A clip with a rotation flag is shown distorted | Service | Open decision 6 | The import rule for such clips |

@@ -43,7 +43,7 @@ object GifFiles {
      */
     @Throws(IOException::class)
     fun readBytes(resolver: ContentResolver, uri: Uri): ByteArray {
-        val input = resolver.openInputStream(uri) ?: throw IOException("Could not open $uri")
+        val input = resolver.openInputStream(uri) ?: throw IOException("Could not open the file")
         input.use {
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(64 * 1024)

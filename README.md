@@ -17,7 +17,10 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 - You choose a video with Android's file picker and set it through Android's own wallpaper picker.
 - The video loops, muted, at normal speed, cropped to fill the screen.
 - While the wallpaper is hidden (an app is open, the screen is off, the always-on display is showing), the
-  player is paused.
+  player is paused. It is also paused under Battery Saver and when the phone is hot, and then shows a still
+  frame.
+- If the player fails or stalls, it is replaced after a short wait, a few times at most. The chosen video is
+  never forgotten because of a playback error.
 - No ads, no analytics, no network access.
 
 ## What does not work yet
@@ -27,8 +30,7 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 | GIFs are refused | They will be converted to video once, when the file is chosen |
 | A video stored sideways with a rotation flag is shown distorted. Phone cameras store portrait recordings this way. | Handled when the file is chosen. Until then, re-encode it upright: `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4` |
 | The wallpaper plays the original file, so moving or deleting it stops the wallpaper | A private copy without the audio track |
-| Playback does not pause under Battery Saver or when the phone is hot | One rule for playing or pausing |
-| Upstream's error handling is unchanged: some playback errors forget the chosen video | Rewritten |
+| Set separately for home screen and lock screen, two players can run at once | Only the one on screen plays |
 
 [AUDIT.md](AUDIT.md) lists every known defect.
 

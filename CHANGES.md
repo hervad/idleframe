@@ -41,13 +41,25 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | `scripts/check.sh` | One command builds, tests, runs lint and fails if the APK gains a permission, a component, outside code or a native library, or if the sources use a network, process, class-loading or WebView API |
 | `.github/workflows/check.yml` | Runs the same script on GitHub and builds the release twice to compare. Not run yet. |
 
+## What was rewritten in the wallpaper, and why
+
+| Change | Why |
+| --- | --- |
+| One rule (`PlaybackRule`) decides whether the video plays: visible, Battery Saver off, thermal status below SEVERE. One function starts and pauses. | Upstream played whenever visible, and could call `start()` before the player was ready |
+| Battery Saver and thermal changes are followed only while the wallpaper is visible | Nothing should wake the app while it is hidden |
+| The first frame is shown when the player becomes ready while paused | A new wallpaper surface is otherwise black |
+| The preview in the system's wallpaper picker releases its decoder while hidden | It held a second decoder next to the wallpaper's own |
+| Errors: retries after 1, 2 and 3 seconds, then none until the wallpaper is shown again. The saved selection is never deleted. | Upstream retried at once inside the error callback and deleted the selection on some errors |
+| About a second after every start, the playback position is checked; a player that has not moved is replaced | A player once froze while reporting that it was playing |
+| Logs carry the kind of an exception, never the exception or a file link | An exception's message can contain the link of the user's file |
+
 ## Known limits of the current state
 
 - **GIFs are refused** at the picker until the converter exists.
 - **A clip stored sideways with a rotation flag is shown distorted.** Phone cameras store portrait recordings
   this way. Upstream's renderer corrected it; here the import step will handle it. Until then, re-encode such
   a clip upright, for example with `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4`.
-- The defects listed in [AUDIT.md](AUDIT.md) are still present. They are fixed in a later step.
+- The defects still open are listed in [AUDIT.md](AUDIT.md).
 
 ## Files changed from upstream
 
