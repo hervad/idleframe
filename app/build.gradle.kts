@@ -10,8 +10,9 @@ android {
         applicationId = "io.github.hervad.idleframe"
         minSdk = 34
         targetSdk = 37
-        versionCode = 10
-        versionName = "1.3.0"
+        // The fork counts its own versions. It started from upstream 1.3.0 (version code 10).
+        versionCode = 1
+        versionName = "0.1.0"
     }
 
     buildTypes {

@@ -6,6 +6,7 @@ It starts from upstream's tag `v1.3.0` (commit `c0a77b9`).
 
 The fork has its own name and its own application ID, `io.github.hervad.idleframe`, so that it cannot be
 mistaken for upstream's app and installs next to it.
+It also counts its own versions, starting at 0.1.0, so that a version number never suggests an upstream release.
 
 This file states which files were changed and why, as the licence asks. `LICENSE`, `NOTICE` and upstream's
 copyright and attribution notices are kept.
