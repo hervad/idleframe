@@ -2,7 +2,7 @@
 
 What every remaining file does, what it touches, and what is still wrong with it.
 
-- **Audited state:** branch `hardening`, commit `caf46df` (upstream `v1.3.0` minus speed, Fit, previews,
+- **Audited state:** branch `hardening`, commit `10ed483` (upstream `v1.3.0` minus speed, Fit, previews,
   runtime GIF playback, the OpenGL renderer, and AndroidX and Material).
 - **Date:** 2026-12-11.
 - **Method:** every line of every file below was read. Claims about the built app were checked on the debug
@@ -117,7 +117,7 @@ What was checked in the decoder:
 
 ## Build hardening after the audit
 
-Done on 2026-12-11, in the commits after `caf46df`.
+Done on 2026-12-11, in the commits after `10ed483`.
 
 | Change | How it was checked |
 | --- | --- |
