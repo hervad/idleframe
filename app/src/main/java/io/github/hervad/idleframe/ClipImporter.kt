@@ -1,0 +1,210 @@
+package io.github.hervad.idleframe
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.media.MediaCodec
+import android.media.MediaCodecInfo.CodecProfileLevel
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.media.MediaMuxer
+import android.net.Uri
+import android.util.Log
+import java.io.File
+import java.nio.ByteBuffer
+
+/**
+ * Turns the file the user chose into the one private file the wallpaper plays.
+ *
+ * Only the video track is copied, without re-encoding, into the app's own
+ * storage. That leaves the audio behind (a muted track would still be decoded),
+ * and the wallpaper no longer depends on the original file or on a permission
+ * to read it.
+ *
+ * [import] blocks while it reads and writes files: call it off the main thread.
+ */
+internal object ClipImporter {
+
+    sealed class Result {
+        /** The clip is stored and the wallpaper has been told. */
+        class Imported(val info: ClipInfo, val repeats: Int) : Result()
+
+        /** Nothing was changed; the clip chosen earlier, if any, is still in place. */
+        class Refused(val reason: Reason) : Result()
+    }
+
+    enum class Reason { GIF, NO_VIDEO, ROTATED, TOO_LARGE, FAILED }
+
+    private const val TAG = "ClipImporter"
+    private const val CLIP_FILE = "clip.mp4"
+    private const val TEMP_FILE = "clip.importing"
+
+    /** Changes with every import. The wallpaper engines watch this key. */
+    const val PREF_CLIP_VERSION = "clip_version"
+    private const val PREF_MIME = "clip_mime"
+    private const val PREF_WIDTH = "clip_width"
+    private const val PREF_HEIGHT = "clip_height"
+    private const val PREF_DURATION_MS = "clip_duration_ms"
+    private const val PREF_FPS = "clip_fps"
+    private const val PREF_TEN_BIT = "clip_ten_bit"
+    private const val PREF_REPEATS = "clip_repeats"
+
+    /** The file the wallpaper plays. It exists once a clip has been imported. */
+    fun clipFile(context: Context): File = File(context.filesDir, CLIP_FILE)
+
+    /** What was stored about the current clip, or null if there is none. */
+    fun currentClip(context: Context, prefs: SharedPreferences): Result.Imported? {
+        if (!clipFile(context).exists() || !prefs.contains(PREF_CLIP_VERSION)) return null
+        val info = ClipInfo(
+            mime = prefs.getString(PREF_MIME, "") ?: "",
+            width = prefs.getInt(PREF_WIDTH, 0),
+            height = prefs.getInt(PREF_HEIGHT, 0),
+            durationMs = prefs.getLong(PREF_DURATION_MS, 0),
+            framesPerSecond = prefs.getFloat(PREF_FPS, 0f).toDouble(),
+            tenBit = prefs.getBoolean(PREF_TEN_BIT, false)
+        )
+        return Result.Imported(info, prefs.getInt(PREF_REPEATS, 1))
+    }
+
+    /**
+     * Imports the file behind [uri]. One import runs at a time. On any refusal
+     * or failure the clip that was in place before stays untouched.
+     */
+    @Synchronized
+    fun import(context: Context, uri: Uri, prefs: SharedPreferences): Result {
+        if (GifFiles.looksLikeGif(context.contentResolver, uri)) return Result.Refused(Reason.GIF)
+
+        val temp = File(context.filesDir, TEMP_FILE)
+        val extractor = MediaExtractor()
+        var muxer: MediaMuxer? = null
+        var muxerStarted = false
+        try {
+            extractor.setDataSource(context, uri, null)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
+            } ?: return Result.Refused(Reason.NO_VIDEO)
+            val format = extractor.getTrackFormat(track)
+            if (ClipRules.isRotated(format.intOr(MediaFormat.KEY_ROTATION, 0))) {
+                return Result.Refused(Reason.ROTATED)
+            }
+            extractor.selectTrack(track)
+
+            val declaredMs = (if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L) / 1000
+            val repeats = ClipRules.repeats(declaredMs)
+
+            temp.delete()
+            muxer = MediaMuxer(temp.path, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            val outTrack = muxer.addTrack(format)
+            muxer.start()
+            muxerStarted = true
+
+            var buffer = ByteBuffer.allocate(maxOf(format.intOr(MediaFormat.KEY_MAX_INPUT_SIZE, 0), 256 * 1024))
+            val sample = MediaCodec.BufferInfo()
+            var bytes = 0L
+            var frames = 0
+            var firstUs = Long.MAX_VALUE
+            var lastUs = Long.MIN_VALUE
+            // Length of one pass, known after the first: every later pass is shifted by a multiple of it.
+            var passUs = 0L
+
+            for (pass in 0 until repeats) {
+                extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                while (true) {
+                    val size = extractor.sampleSize
+                    if (size < 0) break
+                    if (size > buffer.capacity()) buffer = ByteBuffer.allocate(size.toInt())
+                    buffer.clear()
+                    val read = extractor.readSampleData(buffer, 0)
+                    if (read < 0) break
+                    val timeUs = extractor.sampleTime
+                    val key = extractor.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
+                    sample.set(0, read, timeUs + pass * passUs, if (key) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                    muxer.writeSampleData(outTrack, buffer, sample)
+                    bytes += read
+                    if (bytes > ClipRules.MAX_STORED_BYTES) return Result.Refused(Reason.TOO_LARGE)
+                    if (pass == 0) {
+                        frames++
+                        if (timeUs < firstUs) firstUs = timeUs
+                        if (timeUs > lastUs) lastUs = timeUs
+                    }
+                    extractor.advance()
+                }
+                if (pass == 0) {
+                    if (frames == 0) return Result.Refused(Reason.NO_VIDEO)
+                    // From the first frame's time to one frame after the last one's.
+                    val spanUs = lastUs - firstUs
+                    passUs = if (frames > 1) spanUs + spanUs / (frames - 1) else maxOf(declaredMs * 1000, 1L)
+                }
+            }
+            muxer.stop()
+            muxerStarted = false
+            muxer.release()
+            muxer = null
+
+            val info = ClipInfo(
+                mime = format.getString(MediaFormat.KEY_MIME) ?: "",
+                width = format.intOr(MediaFormat.KEY_WIDTH, 0),
+                height = format.intOr(MediaFormat.KEY_HEIGHT, 0),
+                durationMs = passUs / 1000,
+                framesPerSecond = if (passUs > 0) frames * 1_000_000.0 / passUs else 0.0,
+                tenBit = isTenBit(format)
+            )
+
+            // Put the new file in place of the old one in one step, then tell the engines.
+            if (!temp.renameTo(clipFile(context))) return Result.Refused(Reason.FAILED)
+            prefs.edit()
+                .putLong(PREF_CLIP_VERSION, System.currentTimeMillis())
+                .putString(PREF_MIME, info.mime)
+                .putInt(PREF_WIDTH, info.width)
+                .putInt(PREF_HEIGHT, info.height)
+                .putLong(PREF_DURATION_MS, info.durationMs)
+                .putFloat(PREF_FPS, info.framesPerSecond.toFloat())
+                .putBoolean(PREF_TEN_BIT, info.tenBit)
+                .putInt(PREF_REPEATS, repeats)
+                .commit()
+            return Result.Imported(info, repeats)
+        } catch (e: Exception) {
+            // Unreadable file, a kind of video the MP4 writer does not take, no space left.
+            Log.w(TAG, "Import failed: ${e.javaClass.simpleName}")
+            return Result.Refused(Reason.FAILED)
+        } finally {
+            try {
+                if (muxerStarted) muxer?.stop()
+            } catch (e: Exception) {
+                // Stopping a writer that got no complete sample fails; the file is discarded anyway.
+            }
+            try {
+                muxer?.release()
+            } catch (e: Exception) {
+                // Nothing more to give back.
+            }
+            extractor.release()
+            temp.delete() // gone already after a successful rename
+        }
+    }
+
+    private fun MediaFormat.intOr(key: String, fallback: Int): Int =
+        if (containsKey(key)) getInteger(key) else fallback
+
+    /** True if the track is 10-bit or HDR, as far as its description tells. */
+    private fun isTenBit(format: MediaFormat): Boolean {
+        val transfer = format.intOr(MediaFormat.KEY_COLOR_TRANSFER, 0)
+        if (transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG) return true
+        val profile = format.intOr(MediaFormat.KEY_PROFILE, -1)
+        return when (format.getString(MediaFormat.KEY_MIME)) {
+            MediaFormat.MIMETYPE_VIDEO_HEVC -> profile == CodecProfileLevel.HEVCProfileMain10 ||
+                profile == CodecProfileLevel.HEVCProfileMain10HDR10 ||
+                profile == CodecProfileLevel.HEVCProfileMain10HDR10Plus
+            MediaFormat.MIMETYPE_VIDEO_AVC -> profile == CodecProfileLevel.AVCProfileHigh10
+            MediaFormat.MIMETYPE_VIDEO_VP9 -> profile == CodecProfileLevel.VP9Profile2 ||
+                profile == CodecProfileLevel.VP9Profile3 ||
+                profile == CodecProfileLevel.VP9Profile2HDR ||
+                profile == CodecProfileLevel.VP9Profile3HDR ||
+                profile == CodecProfileLevel.VP9Profile2HDR10Plus ||
+                profile == CodecProfileLevel.VP9Profile3HDR10Plus
+            MediaFormat.MIMETYPE_VIDEO_AV1 -> profile == CodecProfileLevel.AV1ProfileMain10 ||
+                profile == CodecProfileLevel.AV1ProfileMain10HDR10 ||
+                profile == CodecProfileLevel.AV1ProfileMain10HDR10Plus
+            else -> false
+        }
+    }
+}

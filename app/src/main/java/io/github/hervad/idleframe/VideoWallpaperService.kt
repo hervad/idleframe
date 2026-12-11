@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.media.MediaPlayer
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -16,7 +15,9 @@ import android.util.Log
 import android.view.SurfaceHolder
 
 /**
- * Renders the user's chosen video as a looping live wallpaper.
+ * Renders the user's chosen video as a looping live wallpaper. It plays the
+ * app's own copy of the clip, which [ClipImporter] writes when the user chooses
+ * a file; it never opens the original file.
  *
  * Android creates a new Engine instance per surface that needs the wallpaper
  * (home screen, lock screen, or both — depending on OEM/launcher behavior),
@@ -151,13 +152,10 @@ class VideoWallpaperService : WallpaperService() {
             releasePlayer()
         }
 
-        /**
-         * Called whenever any SharedPreference changes, including writes from
-         * MainActivity when the user picks a new video.
-         */
+        /** Called when the settings file changes: a new clip has been imported. */
         override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
             val holder = currentHolder ?: return
-            if (key != PREF_VIDEO_URI) return
+            if (key != ClipImporter.PREF_CLIP_VERSION) return
             if (isPreview && !visible) return
             failures = 0
             preparePlayer(holder)
@@ -167,44 +165,12 @@ class VideoWallpaperService : WallpaperService() {
             handler.removeCallbacks(retryPrepare)
             releasePlayer()
 
-            val uriString = prefs?.getString(PREF_VIDEO_URI, null)
-            if (uriString.isNullOrBlank()) return
-            val uri = try {
-                Uri.parse(uriString)
-            } catch (e: Exception) {
-                Log.e(TAG, "The saved link could not be read: ${e.javaClass.simpleName}")
-                return
-            }
-            // Confirm we still hold read permission before touching MediaPlayer.
-            // Permission can be revoked out from under us at any time (user
-            // action in system settings, storage change, etc.), and without
-            // this check a revoked URI fails silently deep inside setDataSource
-            // with no way for the user to tell why their wallpaper went blank.
-            val stillGranted = try {
-                applicationContext.contentResolver.persistedUriPermissions.any {
-                    it.uri == uri && it.isReadPermission
-                }
-            } catch (e: Exception) {
-                Log.e(TAG, "Could not check the read permission: ${e.javaClass.simpleName}")
-                false
-            }
-            if (!stillGranted) {
-                // Nothing to retry until something changes. The selection stays,
-                // and the next time the wallpaper is shown this is checked again.
-                Log.w(TAG, "No read permission for the saved video")
-                return
-            }
-
-            if (GifFiles.looksLikeGif(applicationContext.contentResolver, uri)) {
-                // GIFs are no longer decoded while the wallpaper runs. They return
-                // as a one-time conversion to video when the file is chosen.
-                Log.w(TAG, "The saved selection is a GIF, which this version does not play")
-                return
-            }
+            val clip = ClipImporter.clipFile(applicationContext)
+            if (!clip.exists()) return // nothing has been chosen yet
 
             try {
                 val player = MediaPlayer()
-                player.setDataSource(applicationContext, uri)
+                player.setDataSource(clip.path)
                 // The decoder's frames go straight to the wallpaper surface, and
                 // the crop scaling mode scales them to cover it, cutting off
                 // whatever sticks out (a centre crop). Measured on a Pixel 9a:
@@ -240,8 +206,7 @@ class VideoWallpaperService : WallpaperService() {
                 player.prepareAsync()
                 mediaPlayer = player
             } catch (e: Exception) {
-                // For example the file was moved or deleted. Only the kind of
-                // exception is logged: its message can contain the file's link.
+                // Only the kind of exception is logged, as everywhere in this app.
                 Log.e(TAG, "Could not prepare the player: ${e.javaClass.simpleName}")
                 retryLater()
             }
@@ -366,7 +331,7 @@ class VideoWallpaperService : WallpaperService() {
     }
 
     // Logging rule for this app: never pass an exception object or a file link to Log.
-    // An exception's message can contain the link of the user's file, and the system log
+    // An exception's message can contain the link or the name of a file, and the system log
     // can be read by other tools. Log the kind of exception instead. scripts/check.sh
     // enforces this.
     companion object {
@@ -376,7 +341,6 @@ class VideoWallpaperService : WallpaperService() {
         private const val PROGRESS_CHECK_DELAY_MS = 1_000L
         private const val PROGRESS_RECHECK_DELAY_MS = 400L
         private const val PREFS_NAME = "settings"
-        const val PREF_VIDEO_URI = "selected_video_uri"
 
         /** The app's one settings file, shared by the settings screen and the wallpaper engines. */
         fun prefs(context: Context): SharedPreferences =

@@ -58,6 +58,7 @@
         android:gravity="center"
         android:text="@string/no_video_selected"
         android:textColor="@color/text_secondary"
+        android:textIsSelectable="true"
         android:textSize="13sp" />
 
     <Button

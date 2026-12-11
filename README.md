@@ -15,6 +15,11 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 ## What it does
 
 - You choose a video with Android's file picker and set it through Android's own wallpaper picker.
+- The app keeps its own copy of the video, without the sound track. The original file can be moved or
+  deleted afterwards, and the app holds no permission to read it.
+- It says so when a video is not ideal (10-bit, more pixels than the screen, more than 30 frames per second)
+  and gives the ffmpeg command that converts it. A very short video is stored as repeats so that it restarts
+  less often.
 - The video loops, muted, at normal speed, cropped to fill the screen.
 - While the wallpaper is hidden (an app is open, the screen is off, the always-on display is showing), the
   player is paused. It is also paused under Battery Saver and when the phone is hot, and then shows a still
@@ -28,8 +33,7 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 | Limit | Planned |
 | --- | --- |
 | GIFs are refused | They will be converted to video once, when the file is chosen |
-| A video stored sideways with a rotation flag is shown distorted. Phone cameras store portrait recordings this way. | Handled when the file is chosen. Until then, re-encode it upright: `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4` |
-| The wallpaper plays the original file, so moving or deleting it stops the wallpaper | A private copy without the audio track |
+| A video stored sideways with a rotation flag is refused. Phone cameras store portrait recordings this way. | Not decided. Until then, store it upright on a computer: `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4` |
 | Set separately for home screen and lock screen, two players can run at once | Only the one on screen plays |
 
 [AUDIT.md](AUDIT.md) lists every known defect.
@@ -81,8 +85,9 @@ updating a dependency, regenerate the list and read the difference:
 
 ## Privacy
 
-The app has no permissions and no network code. It stores one thing: a link to the video you chose, in its
-own settings file on the phone. That file is excluded from cloud backup and device-to-device transfer.
+The app has no permissions and no network code. It stores two things in its own storage on the phone: a copy
+of the video you chose, without sound, and a few numbers about it (size, frame rate, length). Both are
+excluded from cloud backup and device-to-device transfer.
 
 ## Licence
 

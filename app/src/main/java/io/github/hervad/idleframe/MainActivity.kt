@@ -13,6 +13,8 @@ import android.os.Bundle
 import android.widget.Button
 import android.widget.TextView
 import android.widget.Toast
+import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * Lets the user pick a video and set it as a live wallpaper via the
@@ -20,26 +22,35 @@ import android.widget.Toast
  * anything is applied. Live wallpapers apply to both home and lock screen
  * unless the picker is told otherwise.
  *
+ * The chosen file is imported: [ClipImporter] copies its video track into the
+ * app's own storage on a background thread, and this screen says what was
+ * stored, what is not ideal about it, or why it was refused.
+ *
  * Built from Android's own widgets only: no support libraries.
  */
 class MainActivity : Activity() {
 
     private lateinit var prefs: SharedPreferences
     private lateinit var statusText: TextView
+    private lateinit var pickButton: Button
     private lateinit var setWallpaperButton: Button
-    private var selectedVideoUri: Uri? = null
+
+    /** Runs imports one at a time, off the main thread. */
+    private val importExecutor = Executors.newSingleThreadExecutor()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         findViewById<TextView>(R.id.versionText).text = getString(R.string.version_format, appVersionName())
         statusText = findViewById(R.id.statusText)
+        pickButton = findViewById(R.id.pickButton)
         setWallpaperButton = findViewById(R.id.setWallpaperButton)
 
         prefs = VideoWallpaperService.prefs(this)
-        restoreSelection()
+        forgetLinksOfEarlierVersions()
+        showCurrentClip(note = null)
 
-        findViewById<Button>(R.id.pickButton).setOnClickListener {
+        pickButton.setOnClickListener {
             launchFilePicker()
         }
 
@@ -48,11 +59,32 @@ class MainActivity : Activity() {
         }
     }
 
+    override fun onDestroy() {
+        super.onDestroy()
+        // An import that is running finishes; it does not need this screen.
+        importExecutor.shutdown()
+    }
+
     /** The installed app's own versionName, so the on-screen label can't drift from build.gradle.kts. */
     private fun appVersionName(): String = try {
         packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0)).versionName ?: ""
     } catch (e: PackageManager.NameNotFoundException) {
         ""
+    }
+
+    /**
+     * Earlier versions kept a link to the original file and a lasting
+     * permission to read it. Neither is used any more: give both back.
+     */
+    private fun forgetLinksOfEarlierVersions() {
+        for (grant in contentResolver.persistedUriPermissions) {
+            try {
+                contentResolver.releasePersistableUriPermission(grant.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (e: SecurityException) {
+                // Already gone.
+            }
+        }
+        if (prefs.contains(OLD_PREF_VIDEO_URI)) prefs.edit().remove(OLD_PREF_VIDEO_URI).apply()
     }
 
     // --- Video selection -------------------------------------------------
@@ -77,74 +109,88 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != REQUEST_PICK_VIDEO || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        onVideoPicked(uri)
+        importPicked(uri)
     }
 
-    private fun restoreSelection() {
-        val saved = prefs.getString(VideoWallpaperService.PREF_VIDEO_URI, null)
-        if (saved.isNullOrBlank()) return
-
-        val uri = try {
-            Uri.parse(saved)
-        } catch (e: Exception) {
-            // Stored value was somehow malformed — treat as no selection
-            // rather than crashing on launch.
-            null
-        } ?: return
-
-        // Confirm we still hold permission; if not, treat as no selection.
-        val stillGranted = contentResolver.persistedUriPermissions.any {
-            it.uri == uri && it.isReadPermission
-        }
-        // A GIF saved by an earlier version is not played any more: treat as no selection.
-        if (stillGranted && !GifFiles.looksLikeGif(contentResolver, uri)) {
-            selectedVideoUri = uri
-            showSelected()
-        }
-    }
-
-    private fun onVideoPicked(uri: Uri) {
-        // Persist permission so the wallpaper service can still read this file
-        // after the picker activity closes, and across device reboots.
-        try {
-            contentResolver.takePersistableUriPermission(
-                uri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION
-            )
-        } catch (e: SecurityException) {
-            Toast.makeText(this, getString(R.string.error_no_permanent_access), Toast.LENGTH_LONG).show()
-            return
-        }
-
-        if (GifFiles.looksLikeGif(contentResolver, uri)) {
-            // GIFs are not played in this version. Give back the permission we
-            // took for a file we won't use, unless it is the file already selected.
-            Toast.makeText(this, getString(R.string.error_gif_not_supported), Toast.LENGTH_LONG).show()
-            if (uri != selectedVideoUri) {
-                try {
-                    contentResolver.releasePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (e: SecurityException) {
-                    // Nothing to release.
+    /**
+     * Imports the picked file in the background. The picker's permission to
+     * read it lasts while this screen is open, which is all the import needs.
+     */
+    private fun importPicked(uri: Uri) {
+        statusText.setText(R.string.importing)
+        pickButton.isEnabled = false
+        setWallpaperButton.isEnabled = false
+        val appContext = applicationContext
+        importExecutor.execute {
+            val result = ClipImporter.import(appContext, uri, prefs)
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                pickButton.isEnabled = true
+                when (result) {
+                    is ClipImporter.Result.Imported -> showCurrentClip(note = null)
+                    is ClipImporter.Result.Refused -> showCurrentClip(note = refusalText(result.reason))
                 }
             }
-            return
         }
-
-        selectedVideoUri = uri
-        prefs.edit().putString(VideoWallpaperService.PREF_VIDEO_URI, uri.toString()).apply()
-        showSelected()
     }
 
-    private fun showSelected() {
-        statusText.setText(R.string.video_selected)
-        setWallpaperButton.isEnabled = true
+    /**
+     * Describes the stored clip, with its warnings, below an optional [note]
+     * (the reason the last pick was refused).
+     */
+    private fun showCurrentClip(note: String?) {
+        val current = ClipImporter.currentClip(this, prefs)
+        setWallpaperButton.isEnabled = current != null
+        val lines = ArrayList<String>()
+        if (note != null) {
+            lines.add(note)
+            if (current != null) lines.add(getString(R.string.kept_previous))
+        }
+        if (current == null) {
+            if (note == null) lines.add(getString(R.string.no_video_selected))
+        } else {
+            lines.add(summaryText(current))
+            val screen = windowManager.maximumWindowMetrics.bounds
+            val warnings = ClipRules.warnings(current.info, screen.width().toLong() * screen.height())
+            for (warning in warnings) {
+                lines.add(
+                    getString(
+                        when (warning) {
+                            ClipRules.Warning.TEN_BIT -> R.string.warn_ten_bit
+                            ClipRules.Warning.MORE_PIXELS_THAN_SCREEN -> R.string.warn_more_pixels
+                            ClipRules.Warning.OVER_30_FPS -> R.string.warn_over_30_fps
+                        }
+                    )
+                )
+            }
+            if (warnings.isNotEmpty()) lines.add(getString(R.string.warn_fix))
+        }
+        statusText.text = lines.joinToString("\n\n")
+    }
+
+    private fun summaryText(clip: ClipImporter.Result.Imported): String {
+        val info = clip.info
+        val summary = getString(
+            R.string.clip_summary,
+            info.width,
+            info.height,
+            String.format(Locale.getDefault(), "%.0f", info.framesPerSecond),
+            String.format(Locale.getDefault(), "%.1f", info.durationMs / 1000.0)
+        )
+        return if (clip.repeats > 1) summary + "\n" + getString(R.string.clip_repeats, clip.repeats) else summary
+    }
+
+    private fun refusalText(reason: ClipImporter.Reason): String = when (reason) {
+        ClipImporter.Reason.GIF -> getString(R.string.error_gif_not_supported)
+        ClipImporter.Reason.NO_VIDEO -> getString(R.string.refuse_no_video)
+        ClipImporter.Reason.ROTATED -> getString(R.string.refuse_rotated)
+        ClipImporter.Reason.TOO_LARGE ->
+            getString(R.string.refuse_too_large, ClipRules.MAX_STORED_BYTES / (1024 * 1024))
+        ClipImporter.Reason.FAILED -> getString(R.string.refuse_failed)
     }
 
     private fun launchLiveWallpaperPicker() {
-        if (selectedVideoUri == null) {
+        if (!ClipImporter.clipFile(this).exists()) {
             Toast.makeText(this, getString(R.string.select_video_first), Toast.LENGTH_SHORT).show()
             return
         }
@@ -164,5 +210,8 @@ class MainActivity : Activity() {
 
     private companion object {
         const val REQUEST_PICK_VIDEO = 1
+
+        /** The settings key under which earlier versions kept the original file's link. */
+        const val OLD_PREF_VIDEO_URI = "selected_video_uri"
     }
 }

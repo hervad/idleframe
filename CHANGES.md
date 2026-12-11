@@ -52,13 +52,16 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | Errors: retries after 1, 2 and 3 seconds, then none until the wallpaper is shown again. The saved selection is never deleted. | Upstream retried at once inside the error callback and deleted the selection on some errors |
 | About a second after every start, the playback position is checked; a player that has not moved is replaced | A player once froze while reporting that it was playing |
 | Logs carry the kind of an exception, never the exception or a file link | An exception's message can contain the link of the user's file |
+| Import: the chosen file's video track is copied, without re-encoding, into the app's storage, on a background thread; the wallpaper plays only that copy | No audio is decoded; the original can be moved or deleted; no lasting permission is held; no file is opened on the main thread |
+| Import refuses clips with a rotation flag and warns about 10-bit, oversized and fast clips | Direct output shows rotated clips distorted; the others cost battery or risk a freeze |
+| Clips shorter than 5 seconds are stored as repeats of at least 10 seconds | Every restart of a loop holds the picture for a frame or two |
 
 ## Known limits of the current state
 
 - **GIFs are refused** at the picker until the converter exists.
-- **A clip stored sideways with a rotation flag is shown distorted.** Phone cameras store portrait recordings
-  this way. Upstream's renderer corrected it; here the import step will handle it. Until then, re-encode such
-  a clip upright, for example with `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4`.
+- **A clip stored sideways with a rotation flag is refused.** Phone cameras store portrait recordings this
+  way. Upstream's renderer corrected it; direct output cannot. Store such a clip upright on a computer, for
+  example with `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4`.
 - The defects still open are listed in [AUDIT.md](AUDIT.md).
 
 ## Files changed from upstream
@@ -84,7 +87,8 @@ screenshots). It describes upstream's app and its features, and this fork is not
 
 `GifDecoder.kt` gained limits on the frame count and on the pixels of all frames together, and
 `GifDecoderTest.kt` tests for them and for randomly damaged files. `GifFiles.kt` changed only in its package
-line. New: `PlaybackRule.kt` and `PlaybackRuleTest.kt`. All Kotlin files moved
+line. New: `PlaybackRule.kt`, `ClipRules.kt`, `ClipImporter.kt` and the tests `PlaybackRuleTest.kt` and
+`ClipRulesTest.kt`. All Kotlin files moved
 from the package `io.github.codeg0blin.videowallpaper` to `io.github.hervad.idleframe`.
 
 Unchanged: the icon drawings and `LICENSE`. `NOTICE` keeps upstream's text, with a paragraph about the fork

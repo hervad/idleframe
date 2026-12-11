@@ -12,7 +12,10 @@ What every remaining file does, what it touches, and what is still wrong with it
   engine start (player error -38, then a retry).
 - **Since the audit:** the build was hardened (section "Build hardening after the audit"), the fork was
   renamed to Idleframe (package `io.github.hervad.idleframe`), the GIF decoder got two limits (finding A11),
-  and `PlaybackRule.kt` was added: one pure function, not called yet.
+  `PlaybackRule.kt` was added, the wallpaper's start, pause and error handling were rewritten, and import was
+  added (`ClipImporter.kt`, `ClipRules.kt`, a rewritten `MainActivity.kt`). These later changes were written
+  and tested step by step, each tried on a Pixel 9a; the line counts and the file-by-file notes below still
+  describe the audited commit.
 
 ## Result in short
 
@@ -153,14 +156,16 @@ Checked on the debug APK of the audited commit:
 | A1 | **Fixed.** The saved selection was deleted on some playback errors, on any exception while preparing, and when the grant was missing. | Service | N2 | The wallpaper never deletes the selection. Checked on the phone with the clip's file moved away: the selection stayed, and playback returned once the file was back. |
 | A2 | **Fixed.** After an error the player was prepared again at once, inside the error callback, up to three times. | Service | N3 | Three retries after 1, 2 and 3 seconds, then none until the wallpaper is shown again. Checked on the phone. |
 | A3 | **Fixed.** `start()` could be called before the player was prepared; on the phone this showed as player error -38 and a retry at every engine start. | Service | | The guarded start and pause waits for the player to be prepared. Checked on the phone: no error at start. |
-| A4 | The audio track is decoded although the volume is zero | Service | N1 | Store the clip without audio at import |
-| A5 | The wallpaper depends on the original file: moving or deleting it breaks playback, and grants for earlier files are never given back | Both | N6 | Copy the clip into private storage at import |
-| A6 | File access on the main thread: sniffing six bytes and opening the file for the player. A slow provider, such as cloud storage, can freeze the screen or the wallpaper. | Both, `GifFiles` | | The wallpaper plays only the private copy; import runs off the main thread |
+| A4 | **Fixed.** The audio track was decoded although the volume was zero. | Service | N1 | Import copies the video track only. Checked: the stored copy of a clip with audio has one stream, the video. |
+| A5 | **Fixed.** The wallpaper depended on the original file, and grants for earlier files were never given back. | Both | N6 | The wallpaper plays the app's own copy. Checked: the original moved away, the app restarted, playback went on. No lasting grant is taken any more, and old ones are released. |
+| A6 | **Fixed.** Files were opened on the main thread, in the settings screen and in the wallpaper. | Both, `GifFiles` | | Import runs on a background thread; the wallpaper opens only the app's own file. |
 | A7 | **Fixed.** A logged exception, or the error text in `GifFiles.readBytes`, could contain the file's link. | Service, `GifFiles` | S6 | Logs get the kind of exception only; `scripts/check.sh` fails if an exception object or a link is passed to a log. |
 | A8 | **Partly fixed.** Playback now pauses under Battery Saver and at thermal status SEVERE or hotter (checked on the phone). The picker's preview now releases its decoder while hidden (checked: two players became one). Still open: two engines can play at once when home and lock screen are set separately. | Service | | The two-engine guard |
 | A9 | **Fixed.** A new surface stayed black until playback first started. | Service | | One seek to the first frame when the player is ready but not allowed to play. Checked on the phone with Battery Saver on. |
-| A10 | A clip with a rotation flag is shown distorted | Service | Open decision 6 | The import rule for such clips |
+| A10 | **Closed by refusing.** A clip with a rotation flag would be shown distorted. | Service | Open decision 6 | Import refuses such a clip and shows the ffmpeg command that stores it upright. Checked on the phone. |
 | A11 | **Partly fixed.** The GIF decoder now limits the frame count (2,000) and the pixels of all frames together (2 billion), and a test decodes 60,000 randomly damaged files. Still open: a canvas of 16 million pixels needs 64 MB, twice that with one disposal mode, and running out of memory is not handled inside it. | `GifDecoder` | N5 | The converter passes a smaller canvas limit and fails cleanly when memory runs out. Not reachable in this state. |
 | A12 | The decoder and `readBytes` ship in the app although nothing calls them | `GifDecoder`, `GifFiles` | | Becomes live code again with the converter |
 | A13 | **Fixed, with one limit.** A player that silently stopped delivering frames was not noticed. Now the playback position is checked about a second after every start, and the player is replaced if it has not moved. Checked on the phone with a test build that pretended two stalls. Not checked: a real stall, which has happened once and cannot be produced on demand; that the position stands still during one is inferred from how Android's player computes it. | Service | D13 | The progress check |
 | A14 | **Fixed.** `app/build.gradle.kts` named a ProGuard rules file that does not exist. | Build | | Removed with the reproducible-release change |
+| A15 | If the settings screen is rebuilt while an import runs (for example the phone is turned), the new screen shows the earlier clip until it is opened again. The import itself completes. | `MainActivity` | | Not planned; cosmetic |
+| A16 | Import copies a video track of up to 250 MB into the app's storage without first checking the free space; a full disk ends the import with "could not be imported". | `ClipImporter` | | Not planned |
