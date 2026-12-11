@@ -47,6 +47,7 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | --- | --- |
 | One rule (`PlaybackRule`) decides whether the video plays: visible, Battery Saver off, thermal status below SEVERE. One function starts and pauses. | Upstream played whenever visible, and could call `start()` before the player was ready |
 | Battery Saver and thermal changes are followed only while the wallpaper is visible | Nothing should wake the app while it is hidden |
+| Set separately for home and lock screen, an engine plays only while its own screen shows (locked or unlocked, read when the wallpaper becomes visible and on the unlock broadcast) | Android runs two engines then, and two decoders were once measured running at once on the home screen |
 | The first frame is shown when the player becomes ready while paused | A new wallpaper surface is otherwise black |
 | The preview in the system's wallpaper picker releases its decoder while hidden | It held a second decoder next to the wallpaper's own |
 | Errors: retries after 1, 2 and 3 seconds, then none until the wallpaper is shown again. The saved selection is never deleted. | Upstream retried at once inside the error callback and deleted the selection on some errors |

@@ -23,6 +23,8 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
   and gives the ffmpeg command that converts it. A very short video is stored as repeats so that it restarts
   less often.
 - The video loops, muted, at normal speed, cropped to fill the screen.
+- Set separately for the home screen and the lock screen, only the one that is showing plays. The other
+  keeps an idle decoder, so setting it for "Home screen and lock screen" together is the lighter choice.
 - While the wallpaper is hidden (an app is open, the screen is off, the always-on display is showing), the
   player is paused. It is also paused under Battery Saver and when the phone is hot, and then shows a still
   frame.
@@ -35,7 +37,6 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 | Limit | Planned |
 | --- | --- |
 | A video stored sideways with a rotation flag is refused. Phone cameras store portrait recordings this way. | Not decided. Until then, store it upright on a computer: `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4` |
-| Set separately for home screen and lock screen, two players can run at once | Only the one on screen plays |
 
 [AUDIT.md](AUDIT.md) lists every known defect.
 

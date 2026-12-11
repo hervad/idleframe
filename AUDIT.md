@@ -12,7 +12,8 @@ What every remaining file does, what it touches, and what is still wrong with it
   engine start (player error -38, then a retry).
 - **Since the audit:** the build was hardened (section "Build hardening after the audit"), the fork was
   renamed to Idleframe (package `io.github.hervad.idleframe`), the GIF decoder got two limits (finding A11),
-  `PlaybackRule.kt` was added, the wallpaper's start, pause and error handling were rewritten, and import was
+  `PlaybackRule.kt` was added, the wallpaper's start, pause and error handling were rewritten, an engine set
+  for one screen only was limited to that screen, and import was
   added (`ClipImporter.kt`, `ClipRules.kt`, a rewritten `MainActivity.kt`). These later changes were written
   and tested step by step, each tried on a Pixel 9a; the line counts and the file-by-file notes below still
   describe the audited commit.
@@ -160,7 +161,7 @@ Checked on the debug APK of the audited commit:
 | A5 | **Fixed.** The wallpaper depended on the original file, and grants for earlier files were never given back. | Both | N6 | The wallpaper plays the app's own copy. Checked: the original moved away, the app restarted, playback went on. No lasting grant is taken any more, and old ones are released. |
 | A6 | **Fixed.** Files were opened on the main thread, in the settings screen and in the wallpaper. | Both, `GifFiles` | | Import runs on a background thread; the wallpaper opens only the app's own file. |
 | A7 | **Fixed.** A logged exception, or the error text in `GifFiles.readBytes`, could contain the file's link. | Service, `GifFiles` | S6 | Logs get the kind of exception only; `scripts/check.sh` fails if an exception object or a link is passed to a log. |
-| A8 | **Partly fixed.** Playback now pauses under Battery Saver and at thermal status SEVERE or hotter (checked on the phone). The picker's preview now releases its decoder while hidden (checked: two players became one). Still open: two engines can play at once when home and lock screen are set separately. | Service | | The two-engine guard |
+| A8 | **Fixed; one part could not be shown to matter.** Playback pauses under Battery Saver and at thermal status SEVERE or hotter (checked on the phone). The picker's preview releases its decoder while hidden (checked: two players became one). Set separately for home and lock screen, an engine set for one screen plays only while that screen shows (checked: one decoder ran on the lock screen, one after unlocking). Before this rule, two decoders were once measured running at once on the home screen. That state could not be brought back: in every order of setting tried, Android itself hid the engine that was not on screen, so the rule was never seen to be what stopped a decoder. | Service | | The play rule, the preview rule and the one-screen rule |
 | A9 | **Fixed.** A new surface stayed black until playback first started. | Service | | One seek to the first frame when the player is ready but not allowed to play. Checked on the phone with Battery Saver on. |
 | A10 | **Closed by refusing.** A clip with a rotation flag would be shown distorted. | Service | Open decision 6 | Import refuses such a clip and shows the ffmpeg command that stores it upright. Checked on the phone. |
 | A11 | **Fixed.** The GIF decoder had no limit on frame count or total memory, and running out of memory was not handled. | `GifDecoder` | N5 | The decoder limits frames (2,000) and the pixels of all frames together (2 billion); the converter limits the canvas to 4 million pixels (16 MB, twice that with one disposal mode), the file to 50 MB and the time to 2 minutes, and ends the import cleanly when memory runs out. A test decodes 60,000 randomly damaged files. |
