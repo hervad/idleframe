@@ -10,7 +10,7 @@ What every remaining file does, what it touches, and what is still wrong with it
 - **Not covered:** behaviour on a phone. This state has been built and unit-tested but not yet installed.
 - **Since the audit:** the build was hardened (section "Build hardening after the audit"), the fork was
   renamed to Idleframe (package `io.github.hervad.idleframe`), the GIF decoder got two limits (finding A11),
-  and `PlaybackRule.kt` was added: 12 lines of code, one pure function, not called yet.
+  and `PlaybackRule.kt` was added: one pure function, not called yet.
 
 ## Result in short
 
