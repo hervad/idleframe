@@ -40,7 +40,7 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | No version-control or dependency information inside the APK | Two builds of the same commit give the same file, byte for byte |
 | `scripts/check.sh` | One command builds, tests, runs lint and fails if the APK gains a permission, a component, outside code or a native library, or if the sources use a network, process, class-loading or WebView API |
 | `scripts/sign.sh` | Signs a copy of the release APK with a key kept outside the repository. The build itself never sees a key or a password, so the unsigned APK stays the same for everyone who builds it. |
-| `.github/workflows/check.yml` | Runs the same script on GitHub and builds the release twice to compare. Not run yet. |
+| `.github/workflows/check.yml` | Runs the same script on GitHub and builds the release twice to compare. First run on 2026-12-12: all checks passed, and both Linux builds gave the same APK as the build on a Windows PC. |
 
 ## What was rewritten in the wallpaper, and why
 

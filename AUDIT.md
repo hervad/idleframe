@@ -130,16 +130,17 @@ Done on 2026-12-11, in the commits after `10ed483`.
 | The list of checksums is complete | A fresh clone with an empty Gradle cache first failed: six build files were not listed, because Gradle neither asks for nor records them when other files are already cached. They were added, each compared with a second mirror. The fresh clone then built, passed `scripts/check.sh --reproducible` and gave the same release APK as the working folder. |
 | The checks can fail | With a permission planted in the manifest, and with a network call planted in a source file, `scripts/check.sh` stopped with the matching message |
 | `scripts/check.sh` | Passes, including the two-build comparison |
-| GitHub Actions workflow | **Not run.** The branch has not been pushed. |
+| GitHub Actions workflow | Ran on 2026-12-12 on commit `e66d5ee`. All checks passed on Linux with the checksum list unchanged. Its two clean release builds were identical, SHA-256 `6b235842…39dba2`, the same as the build on a Windows PC. The first attempt stopped before building: Maven Central answered the runner "429 Too Many Requests"; the second attempt passed. |
 
 Limits of these checks:
 
 - The checksums in `gradle/verification-metadata.xml` are those of the files as first downloaded on one
   Windows PC. They prove that later downloads are the same files, not that the first ones were genuine.
-- The list was generated on Windows. The Linux build of `aapt2` was added by hand; a Linux build may still ask
-  for a file that is not listed.
-- The reproducibility check compared builds on the same PC: two in one folder, and one in a fresh clone in
-  another folder with its own Gradle cache. A Windows build and a Linux build have not been compared.
+- The list was generated on Windows, and the Linux build of `aapt2` was added by hand. The GitHub run, on a
+  fresh Linux machine with an empty Gradle cache, asked for no file that is not listed.
+- The reproducibility check compared three builds on one Windows PC (two in one folder, one in a fresh clone
+  with its own Gradle cache) and two on one GitHub Linux machine. All five gave the same APK. Other
+  operating systems and other JDK builds have not been tried.
 
 ## What the built app contains
 
