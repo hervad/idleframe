@@ -10,6 +10,10 @@ What every remaining file does, what it touches, and what is still wrong with it
 - **Not covered by the audit itself:** behaviour on a phone. The build was first run on a Pixel 9a afterwards,
   on 2026-12-11: it plays, pauses while hidden and crops correctly, and finding A3 shows in the log at every
   engine start (player error -38, then a retry).
+- **Verified afterwards:** on 2026-12-11 the release build was run through the project's test list on the
+  same phone (screens, restart, Battery Saver, heat, Doze, sixteen test videos and GIFs) and measured against
+  a still picture and against upstream; the numbers are in `README.md`, "What it costs". A day-long watch of
+  normal use has not been done yet.
 - **Since the audit:** the build was hardened (section "Build hardening after the audit"), the fork was
   renamed to Idleframe (package `io.github.hervad.idleframe`), the GIF decoder got two limits (finding A11),
   `PlaybackRule.kt` was added, the wallpaper's start, pause and error handling were rewritten, an engine set

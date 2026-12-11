@@ -32,6 +32,24 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
   never forgotten because of a playback error.
 - No ads, no analytics, no network access.
 
+## What it costs
+
+Measured on a Pixel 9a (Android 17) with the release build and one test video (1080 × 1920, HEVC, 30 frames
+per second, 9.7 seconds), home screen in front, low brightness, from the phone's own power meters. Medians of
+three 90-second runs each, radios not counted:
+
+| | Same picture, not moving | Idleframe | Upstream 1.3.0, same file with sound | Upstream, file without sound |
+| --- | --- | --- | --- | --- |
+| Power of the whole phone | 448 mW | 609 mW | 726 mW | 654 mW |
+| CPU of the app and the media services, percent of one core | 1.5 | 48 | 72 | 55 |
+| Memory of the app | | 23 to 26 MB | about 160 MB | about 160 MB |
+
+- Playing costs about 160 mW more than the same picture standing still. This phone's battery holds roughly
+  19,000 mWh, so that is a little under one percent of the battery per hour of looking at the home screen.
+- While the wallpaper is hidden, or the screen is off, the app uses no processor time.
+- These are numbers for one phone and one video. A larger, faster or 10-bit video costs more; the app warns
+  about those.
+
 ## What does not work yet
 
 | Limit | Planned |
