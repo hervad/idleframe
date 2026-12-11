@@ -1,10 +1,14 @@
 // Modified from codeg0blin/video-live-wallpaper v1.3.0 (Apache-2.0). See CHANGES.md.
 package io.github.hervad.idleframe
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
@@ -19,6 +23,11 @@ import android.view.SurfaceHolder
  * The decoder writes straight onto the wallpaper's surface, and Android's own
  * crop scaling mode makes the picture fill the screen. Nothing is drawn by
  * this app, and everything in this file runs on the main thread.
+ *
+ * Whether the video plays is decided by [PlaybackRule] alone: the wallpaper
+ * must be visible, Battery Saver off and the phone not hot. The engine listens
+ * for Battery Saver and thermal changes only while it is visible, so nothing
+ * wakes the app while the wallpaper is hidden.
  */
 class VideoWallpaperService : WallpaperService() {
 
@@ -35,15 +44,36 @@ class VideoWallpaperService : WallpaperService() {
         // state-machine hiccup) can't retry forever and spin the CPU.
         private var consecutiveErrorRetries = 0
 
-        // Tracks whether *we* believe the player is currently started, kept
-        // independently of MediaPlayer.isPlaying(). On some OEM MediaPlayer
-        // implementations (observed here) isPlaying() can lag behind the
-        // actual native state transition by a short window, so relying on it
-        // alone to guard against a duplicate start() call isn't reliable —
-        // two onVisibilityChanged(true) calls landing close together (a known
-        // quirk during unlock animations on some launchers) could both see
-        // isPlaying()==false and both call start(), producing error -38.
-        private var weBelieveStarted = false
+        // True once the current player has reported that it is prepared. start()
+        // and pause() are errors before that (MediaPlayer error -38), so
+        // updatePlayback() does nothing until then.
+        private var prepared = false
+
+        // Whether this engine has started the player, kept independently of
+        // MediaPlayer.isPlaying(), which upstream observed to lag behind the
+        // real state closely enough for two back-to-back calls to both read
+        // "not playing" and both call start().
+        private var started = false
+
+        // The state PlaybackRule decides on, besides `visible`. Read once when
+        // the wallpaper becomes visible and kept current by the two listeners
+        // below, which are registered only while it is visible.
+        private var batterySaver = false
+        private var thermalStatus = PowerManager.THERMAL_STATUS_NONE
+        private var listening = false
+        private lateinit var powerManager: PowerManager
+
+        private val batterySaverReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                batterySaver = powerManager.isPowerSaveMode
+                updatePlayback()
+            }
+        }
+
+        private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
+            thermalStatus = status
+            updatePlayback()
+        }
 
         // Kept so the pref listener can trigger a re-prepare with the
         // correct surface without waiting for the next onSurfaceCreated.
@@ -51,6 +81,7 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
+            powerManager = getSystemService(PowerManager::class.java)
             prefs = prefs(this@VideoWallpaperService)
             prefs?.registerOnSharedPreferenceChangeListener(this)
         }
@@ -64,12 +95,8 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
-            // Start and pause only through updatePlayback(). Two independent call
-            // sites (this one and the prepared listener) both touching
-            // start()/pause() on the same MediaPlayer was racy: a visibility
-            // change and a prepare-completion landing close together could stack
-            // an extra start() on one that was still resolving, which some
-            // MediaPlayer implementations turn into error -38.
+            if (isVisible) startListening() else stopListening()
+            // Start and pause only through updatePlayback(), never directly.
             updatePlayback()
         }
 
@@ -86,6 +113,7 @@ class VideoWallpaperService : WallpaperService() {
 
         override fun onDestroy() {
             super.onDestroy()
+            stopListening()
             prefs?.unregisterOnSharedPreferenceChangeListener(this)
             releasePlayer()
         }
@@ -150,10 +178,14 @@ class VideoWallpaperService : WallpaperService() {
                 player.isLooping = true
                 player.setVolume(0f, 0f) // wallpapers should be silent
                 player.setOnPreparedListener {
+                    // A callback from a player that was released meanwhile is ignored.
+                    if (mediaPlayer !== player) return@setOnPreparedListener
                     consecutiveErrorRetries = 0
+                    prepared = true
                     updatePlayback()
                 }
                 player.setOnErrorListener { _, what, extra ->
+                    if (mediaPlayer !== player) return@setOnErrorListener true
                     Log.e(TAG, "MediaPlayer error: what=$what extra=$extra")
                     // The player is unusable after any error — it's stuck in
                     // MEDIA_PLAYER_STATE_ERROR and further start()/pause() calls
@@ -195,30 +227,52 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         /**
-         * Single guarded entry point for starting and pausing the player.
-         * Called from the prepared listener and onVisibilityChanged, and must
-         * be safe to call repeatedly and in any order, since the two can land
-         * close together. Guards against duplicate start() calls using our own
-         * weBelieveStarted flag rather than MediaPlayer.isPlaying(), since
-         * isPlaying() was observed to lag behind the actual native state
-         * transition closely enough for two back-to-back calls to both see it
-         * as false.
+         * The only place that starts or pauses the player. It asks [PlaybackRule]
+         * and moves the player to that state if it is not there already, so it is
+         * safe to call at any time, repeatedly and in any order. It does nothing
+         * until the player is prepared; the prepared listener calls it again then.
          */
         private fun updatePlayback() {
             val player = mediaPlayer ?: return
+            if (!prepared) return
+            val shouldPlay = PlaybackRule.shouldPlay(visible, batterySaver, thermalStatus)
             try {
-                if (visible) {
-                    if (!weBelieveStarted) {
-                        player.start()
-                        weBelieveStarted = true
-                    }
-                } else if (weBelieveStarted) {
+                if (shouldPlay && !started) {
+                    player.start()
+                    started = true
+                } else if (!shouldPlay && started) {
                     player.pause()
-                    weBelieveStarted = false
+                    started = false
                 }
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Could not start or pause the player", e)
             }
+        }
+
+        /**
+         * Reads Battery Saver and the thermal status once and follows their
+         * changes from then on. Called when the wallpaper becomes visible.
+         */
+        private fun startListening() {
+            if (listening) return
+            batterySaver = powerManager.isPowerSaveMode
+            thermalStatus = powerManager.currentThermalStatus
+            // Only Android itself can send this broadcast; no other app has to reach the receiver.
+            registerReceiver(
+                batterySaverReceiver,
+                IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED),
+                Context.RECEIVER_NOT_EXPORTED
+            )
+            powerManager.addThermalStatusListener(mainExecutor, thermalListener)
+            listening = true
+        }
+
+        /** Stops following them. Called when the wallpaper is hidden or the engine ends. */
+        private fun stopListening() {
+            if (!listening) return
+            unregisterReceiver(batterySaverReceiver)
+            powerManager.removeThermalStatusListener(thermalListener)
+            listening = false
         }
 
         private fun releasePlayer() {
@@ -231,7 +285,8 @@ class VideoWallpaperService : WallpaperService() {
                 it.release()
             }
             mediaPlayer = null
-            weBelieveStarted = false
+            prepared = false
+            started = false
         }
     }
 
