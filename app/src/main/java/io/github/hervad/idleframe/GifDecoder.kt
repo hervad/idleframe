@@ -1,4 +1,5 @@
-package io.github.codeg0blin.videowallpaper
+// Modified from codeg0blin/video-live-wallpaper v1.3.0 (Apache-2.0). See CHANGES.md.
+package io.github.hervad.idleframe
 
 /** Thrown when a file is not a usable GIF (bad signature, truncated before any frame, too large, ...). */
 class GifFormatException(message: String) : Exception(message)

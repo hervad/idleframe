@@ -19,7 +19,7 @@ cd "$(dirname "$0")/.."
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK folder}"
 
 # The app's own package as a path. Change it together with the application ID.
-APP_PACKAGE="io/github/codeg0blin/videowallpaper"
+APP_PACKAGE="io/github/hervad/idleframe"
 
 APK="app/build/outputs/apk/release/app-release-unsigned.apk"
 AAPT2="$(ls "$ANDROID_HOME"/build-tools/*/aapt2* | sort | tail -n 1)"

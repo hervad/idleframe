@@ -1,4 +1,5 @@
-package io.github.codeg0blin.videowallpaper
+// Modified from codeg0blin/video-live-wallpaper v1.3.0 (Apache-2.0). See CHANGES.md.
+package io.github.hervad.idleframe
 
 import android.content.ContentResolver
 import android.net.Uri

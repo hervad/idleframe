@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Android's own dark Material theme; no support library. -->
-    <style name="Theme.VideoWallpaper" parent="android:Theme.Material.NoActionBar">
+    <style name="Theme.Idleframe" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/background</item>
         <item name="android:colorPrimary">@color/accent</item>
         <item name="android:colorAccent">@color/accent</item>

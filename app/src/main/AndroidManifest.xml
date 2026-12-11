@@ -12,10 +12,10 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:theme="@style/Theme.VideoWallpaper">
+        android:theme="@style/Theme.Idleframe">
 
         <activity
-            android:name="io.github.codeg0blin.videowallpaper.MainActivity"
+            android:name="io.github.hervad.idleframe.MainActivity"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -25,7 +25,7 @@
 
         <!-- The live wallpaper service. BIND_WALLPAPER permission is required by the system. -->
         <service
-            android:name="io.github.codeg0blin.videowallpaper.VideoWallpaperService"
+            android:name="io.github.hervad.idleframe.VideoWallpaperService"
             android:exported="true"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_WALLPAPER">

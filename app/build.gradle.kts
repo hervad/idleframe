@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace = "io.github.codeg0blin.videowallpaper"
+    namespace = "io.github.hervad.idleframe"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.github.codeg0blin.videowallpaper"
+        applicationId = "io.github.hervad.idleframe"
         minSdk = 34
         targetSdk = 37
         versionCode = 10

@@ -13,5 +13,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "VideoWallpaper"
+rootProject.name = "Idleframe"
 include(":app")
