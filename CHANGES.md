@@ -66,6 +66,8 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 
 Deleted: `VideoFrameRenderer.kt`, `GifPlayer.kt`, `GifPreview.kt`, `res/color/toggle_bg.xml`,
 `res/color/toggle_text.xml`.
+Also deleted: `fastlane/`, upstream's store listing (title, descriptions, release notes, icon and two
+screenshots). It describes upstream's app and its features, and this fork is not published in a store.
 
 Changed only in their package line: `GifDecoder.kt`, `GifFiles.kt`, `GifDecoderTest.kt`. All Kotlin files moved
 from the package `io.github.codeg0blin.videowallpaper` to `io.github.hervad.idleframe`.
