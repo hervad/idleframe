@@ -39,6 +39,7 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | `res/xml/data_extraction_rules.xml` | The app's data is left out of cloud backup and device-to-device transfer |
 | No version-control or dependency information inside the APK | Two builds of the same commit give the same file, byte for byte |
 | `scripts/check.sh` | One command builds, tests, runs lint and fails if the APK gains a permission, a component, outside code or a native library, or if the sources use a network, process, class-loading or WebView API |
+| `scripts/sign.sh` | Signs a copy of the release APK with a key kept outside the repository. The build itself never sees a key or a password, so the unsigned APK stays the same for everyone who builds it. |
 | `.github/workflows/check.yml` | Runs the same script on GitHub and builds the release twice to compare. Not run yet. |
 
 ## What was rewritten in the wallpaper, and why
@@ -81,7 +82,7 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | `app/src/main/res/mipmap-anydpi-v26/` | Renamed to `mipmap-anydpi/`: the version suffix means nothing when Android 14 is required |
 | `ATTRIBUTION.md` | Brought in line with the code that is left |
 | `strings.xml`, `themes.xml`, `settings.gradle.kts`, `AndroidManifest.xml`, `app/build.gradle.kts` | New app name, theme name, project name and application ID |
-| `.gitattributes`, `CHANGES.md`, `AUDIT.md`, `scripts/check.sh`, `.github/workflows/check.yml`, `gradle/verification-metadata.xml`, `res/xml/data_extraction_rules.xml` | Added |
+| `.gitattributes`, `CHANGES.md`, `AUDIT.md`, `scripts/check.sh`, `scripts/sign.sh`, `.github/workflows/check.yml`, `gradle/verification-metadata.xml`, `res/xml/data_extraction_rules.xml` | Added |
 
 Deleted: `VideoFrameRenderer.kt`, `GifPlayer.kt`, `GifPreview.kt`, `res/color/toggle_bg.xml`,
 `res/color/toggle_text.xml`.

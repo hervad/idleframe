@@ -96,6 +96,18 @@ The script fails if the release APK has a permission, any component besides one 
 code from outside the app and Kotlin's standard library, or a native library, or if the sources use a
 network, process-spawning, class-loading or WebView API.
 
+The release build leaves an unsigned APK, and Android installs only signed ones. To sign a copy with your
+own key:
+
+```bash
+scripts/sign.sh /path/outside/this/folder/idleframe-release.jks
+# writes app/build/outputs/apk/release/idleframe-release.apk
+```
+
+The script asks for the key's password and stores it nowhere, refuses a key file kept inside this folder,
+and prints the certificate's SHA-256 and the signed APK's SHA-256. Its first lines say how to make a key.
+Keep a copy of the key file somewhere else: Android accepts an update only if it is signed with the same key.
+
 Every file the build downloads is checked against `gradle/verification-metadata.xml`. After adding or
 updating a dependency, regenerate the list and read the difference:
 
