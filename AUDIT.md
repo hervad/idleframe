@@ -150,8 +150,8 @@ Checked on the debug APK of the audited commit:
 
 | # | Finding | Where | Plan | Fixed by |
 | --- | --- | --- | --- | --- |
-| A1 | The saved selection is deleted on some playback errors, on any exception while preparing, and when the grant is missing. A media-server restart can therefore wipe the user's choice. | Service | N2 | Never delete the selection on a playback error |
-| A2 | After an error the player is prepared again at once, inside the error callback, up to three times | Service | N3 | Bounded retries with a delay |
+| A1 | **Fixed.** The saved selection was deleted on some playback errors, on any exception while preparing, and when the grant was missing. | Service | N2 | The wallpaper never deletes the selection. Checked on the phone with the clip's file moved away: the selection stayed, and playback returned once the file was back. |
+| A2 | **Fixed.** After an error the player was prepared again at once, inside the error callback, up to three times. | Service | N3 | Three retries after 1, 2 and 3 seconds, then none until the wallpaper is shown again. Checked on the phone. |
 | A3 | **Fixed.** `start()` could be called before the player was prepared; on the phone this showed as player error -38 and a retry at every engine start. | Service | | The guarded start and pause waits for the player to be prepared. Checked on the phone: no error at start. |
 | A4 | The audio track is decoded although the volume is zero | Service | N1 | Store the clip without audio at import |
 | A5 | The wallpaper depends on the original file: moving or deleting it breaks playback, and grants for earlier files are never given back | Both | N6 | Copy the clip into private storage at import |
@@ -162,5 +162,5 @@ Checked on the debug APK of the audited commit:
 | A10 | A clip with a rotation flag is shown distorted | Service | Open decision 6 | The import rule for such clips |
 | A11 | **Partly fixed.** The GIF decoder now limits the frame count (2,000) and the pixels of all frames together (2 billion), and a test decodes 60,000 randomly damaged files. Still open: a canvas of 16 million pixels needs 64 MB, twice that with one disposal mode, and running out of memory is not handled inside it. | `GifDecoder` | N5 | The converter passes a smaller canvas limit and fails cleanly when memory runs out. Not reachable in this state. |
 | A12 | The decoder and `readBytes` ship in the app although nothing calls them | `GifDecoder`, `GifFiles` | | Becomes live code again with the converter |
-| A13 | A player that silently stops delivering frames is not noticed | Service | D13 | The progress check after every start |
+| A13 | **Fixed, with one limit.** A player that silently stopped delivering frames was not noticed. Now the playback position is checked about a second after every start, and the player is replaced if it has not moved. Checked on the phone with a test build that pretended two stalls. Not checked: a real stall, which has happened once and cannot be produced on demand; that the position stands still during one is inferred from how Android's player computes it. | Service | D13 | The progress check |
 | A14 | **Fixed.** `app/build.gradle.kts` named a ProGuard rules file that does not exist. | Build | | Removed with the reproducible-release change |

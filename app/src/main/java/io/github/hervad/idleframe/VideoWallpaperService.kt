@@ -8,6 +8,8 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.service.wallpaper.WallpaperService
 import android.util.Log
@@ -28,6 +30,11 @@ import android.view.SurfaceHolder
  * must be visible, Battery Saver off and the phone not hot. The engine listens
  * for Battery Saver and thermal changes only while it is visible, so nothing
  * wakes the app while the wallpaper is hidden.
+ *
+ * When the player fails, or starts without the picture moving, the engine
+ * prepares a new one after a short wait, a few times at most, and tries afresh
+ * the next time the wallpaper is shown. The saved selection is never deleted
+ * here: only the user changes it, in the settings screen.
  */
 class VideoWallpaperService : WallpaperService() {
 
@@ -39,10 +46,20 @@ class VideoWallpaperService : WallpaperService() {
         private var prefs: SharedPreferences? = null
         private var visible = false
 
-        // Counts consecutive prepare attempts that ended in a "transient"
-        // error in a row, so a genuinely broken source (not just a one-off
-        // state-machine hiccup) can't retry forever and spin the CPU.
-        private var consecutiveErrorRetries = 0
+        // Failures in a row: player errors, failed preparations and starts after
+        // which the picture did not move. It limits the retries, and goes back
+        // to zero when playback is seen to move, when the wallpaper is shown
+        // again, and when the surface or the selection is new.
+        private var failures = 0
+
+        private val handler = Handler(Looper.getMainLooper())
+        private val retryPrepare = Runnable { currentHolder?.let { preparePlayer(it) } }
+
+        // The playback position right after the last start(), and the two looks
+        // at it that follow. See checkProgress().
+        private var positionAtStart = 0
+        private val progressCheck = Runnable { checkProgress(lastLook = false) }
+        private val progressRecheck = Runnable { checkProgress(lastLook = true) }
 
         // True once the current player has reported that it is prepared. start()
         // and pause() are errors before that (MediaPlayer error -38), so
@@ -89,7 +106,7 @@ class VideoWallpaperService : WallpaperService() {
         override fun onSurfaceCreated(holder: SurfaceHolder) {
             super.onSurfaceCreated(holder)
             currentHolder = holder
-            consecutiveErrorRetries = 0
+            failures = 0
             // A hidden preview gets its player when it becomes visible.
             if (isPreview && !visible) return
             preparePlayer(holder)
@@ -98,16 +115,17 @@ class VideoWallpaperService : WallpaperService() {
         override fun onVisibilityChanged(isVisible: Boolean) {
             visible = isVisible
             if (isVisible) startListening() else stopListening()
-            if (isPreview) {
+            if (isPreview && !isVisible) {
                 // The preview in the system's wallpaper picker gives its decoder back
                 // while hidden, so it never holds a second one next to the wallpaper
                 // itself. The real wallpaper keeps its decoder, paused, so that it
                 // resumes at once.
-                if (!isVisible) {
-                    releasePlayer()
-                } else if (mediaPlayer == null) {
-                    currentHolder?.let { preparePlayer(it) }
-                }
+                releasePlayer()
+            } else if (isVisible && mediaPlayer == null) {
+                // No player: a preview that was hidden, or a wallpaper whose player
+                // failed. Being shown again is the moment to try afresh.
+                failures = 0
+                currentHolder?.let { preparePlayer(it) }
             }
             // Start and pause only through updatePlayback(), never directly.
             updatePlayback()
@@ -121,6 +139,7 @@ class VideoWallpaperService : WallpaperService() {
         override fun onSurfaceDestroyed(holder: SurfaceHolder) {
             super.onSurfaceDestroyed(holder)
             currentHolder = null
+            handler.removeCallbacks(retryPrepare)
             releasePlayer()
         }
 
@@ -128,6 +147,7 @@ class VideoWallpaperService : WallpaperService() {
             super.onDestroy()
             stopListening()
             prefs?.unregisterOnSharedPreferenceChangeListener(this)
+            handler.removeCallbacks(retryPrepare)
             releasePlayer()
         }
 
@@ -137,10 +157,14 @@ class VideoWallpaperService : WallpaperService() {
          */
         override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
             val holder = currentHolder ?: return
-            if (key == PREF_VIDEO_URI) preparePlayer(holder)
+            if (key != PREF_VIDEO_URI) return
+            if (isPreview && !visible) return
+            failures = 0
+            preparePlayer(holder)
         }
 
         private fun preparePlayer(holder: SurfaceHolder) {
+            handler.removeCallbacks(retryPrepare)
             releasePlayer()
 
             val uriString = prefs?.getString(PREF_VIDEO_URI, null)
@@ -165,8 +189,9 @@ class VideoWallpaperService : WallpaperService() {
                 false
             }
             if (!stillGranted) {
-                Log.w(TAG, "Lost read permission for stored video URI — clearing selection")
-                prefs?.edit()?.remove(PREF_VIDEO_URI)?.apply()
+                // Nothing to retry until something changes. The selection stays,
+                // and the next time the wallpaper is shown this is checked again.
+                Log.w(TAG, "No read permission for the saved video")
                 return
             }
 
@@ -193,7 +218,6 @@ class VideoWallpaperService : WallpaperService() {
                 player.setOnPreparedListener {
                     // A callback from a player that was released meanwhile is ignored.
                     if (mediaPlayer !== player) return@setOnPreparedListener
-                    consecutiveErrorRetries = 0
                     prepared = true
                     if (!PlaybackRule.shouldPlay(visible, batterySaver, thermalStatus)) {
                         // A new surface is black until a frame is drawn. When playback is
@@ -206,42 +230,20 @@ class VideoWallpaperService : WallpaperService() {
                 player.setOnErrorListener { _, what, extra ->
                     if (mediaPlayer !== player) return@setOnErrorListener true
                     Log.e(TAG, "MediaPlayer error: what=$what extra=$extra")
-                    // The player is unusable after any error — it's stuck in
-                    // MEDIA_PLAYER_STATE_ERROR and further start()/pause() calls
-                    // against it (e.g. from a later onVisibilityChanged) will just
-                    // keep re-triggering the same error in a loop. Release it and
-                    // clear the reference immediately so nothing else can touch
-                    // this broken instance; only preparePlayer() (triggered here
-                    // for the source-error case, or by the next onSurfaceCreated/
-                    // pref change) creates a new, working one.
-                    releasePlayer()
-                    // Not every MediaPlayer error means the file itself is bad —
-                    // state-machine hiccups (e.g. what=-38, MEDIA_ERROR_UNSUPPORTED
-                    // from an out-of-order start/pause call) are transient and a
-                    // fresh preparePlayer() call will recover fine. Only clear the
-                    // stored selection for errors that mean the source itself is
-                    // unusable, so we don't wipe a perfectly good video over a
-                    // one-off playback glitch.
-                    if (what == MediaPlayer.MEDIA_ERROR_UNKNOWN || what == -38) {
-                        consecutiveErrorRetries++
-                        if (consecutiveErrorRetries <= MAX_CONSECUTIVE_ERROR_RETRIES) {
-                            Log.w(TAG, "Transient MediaPlayer error — retrying prepare " +
-                                    "($consecutiveErrorRetries/$MAX_CONSECUTIVE_ERROR_RETRIES), selection kept")
-                            currentHolder?.let { preparePlayer(it) }
-                        } else {
-                            Log.e(TAG, "Gave up after $MAX_CONSECUTIVE_ERROR_RETRIES consecutive " +
-                                    "errors — leaving selection intact but not retrying further")
-                        }
-                    } else {
-                        prefs?.edit()?.remove(PREF_VIDEO_URI)?.apply()
-                    }
+                    // A player is unusable after any error, whatever the cause: a
+                    // broken file, or a media service that restarted. The cause
+                    // cannot be told from the code, so every error is handled the
+                    // same way, and none of them deletes the saved selection.
+                    retryLater()
                     true
                 }
                 player.prepareAsync()
                 mediaPlayer = player
             } catch (e: Exception) {
-                Log.e(TAG, "Failed to prepare video wallpaper", e)
-                prefs?.edit()?.remove(PREF_VIDEO_URI)?.apply()
+                // For example the file was moved or deleted. Only the kind of
+                // exception is logged: its message can contain the file's link.
+                Log.e(TAG, "Could not prepare the player: ${e.javaClass.simpleName}")
+                retryLater()
             }
         }
 
@@ -259,13 +261,66 @@ class VideoWallpaperService : WallpaperService() {
                 if (shouldPlay && !started) {
                     player.start()
                     started = true
+                    positionAtStart = player.currentPosition
+                    handler.postDelayed(progressCheck, PROGRESS_CHECK_DELAY_MS)
                 } else if (!shouldPlay && started) {
                     player.pause()
                     started = false
+                    cancelProgressCheck()
                 }
             } catch (e: IllegalStateException) {
                 Log.w(TAG, "Could not start or pause the player", e)
             }
+        }
+
+        /**
+         * Looks whether playback has moved since the last start().
+         *
+         * A player can report that it is playing, raise no error, and still
+         * deliver no frames; that happened once on a Pixel 9a during testing.
+         * Nothing else would notice, so about a second after every start the
+         * playback position is compared with the one at the start. If it is
+         * the same, a second look follows shortly after, so that a clip which
+         * happened to loop back to the very same position is not mistaken for
+         * a stall. Still the same: the player is replaced.
+         */
+        private fun checkProgress(lastLook: Boolean) {
+            val player = mediaPlayer ?: return
+            if (!started) return
+            val moved = try {
+                player.currentPosition != positionAtStart
+            } catch (e: IllegalStateException) {
+                false
+            }
+            when {
+                moved -> failures = 0
+                !lastLook -> handler.postDelayed(progressRecheck, PROGRESS_RECHECK_DELAY_MS)
+                else -> {
+                    Log.w(TAG, "Playback did not move after start")
+                    retryLater()
+                }
+            }
+        }
+
+        private fun cancelProgressCheck() {
+            handler.removeCallbacks(progressCheck)
+            handler.removeCallbacks(progressRecheck)
+        }
+
+        /**
+         * Gives up the current player and prepares a new one after a wait that
+         * grows with each failure in a row. After [MAX_RETRIES] it stops; the
+         * next time the wallpaper is shown, it starts over.
+         */
+        private fun retryLater() {
+            releasePlayer()
+            failures++
+            if (failures > MAX_RETRIES) {
+                Log.e(TAG, "Gave up after $MAX_RETRIES retries; trying again when the wallpaper is next shown")
+                return
+            }
+            Log.w(TAG, "Preparing the player again ($failures/$MAX_RETRIES)")
+            handler.postDelayed(retryPrepare, RETRY_DELAY_MS * failures)
         }
 
         /**
@@ -295,6 +350,7 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         private fun releasePlayer() {
+            cancelProgressCheck()
             mediaPlayer?.let {
                 try {
                     if (it.isPlaying) it.stop()
@@ -311,7 +367,10 @@ class VideoWallpaperService : WallpaperService() {
 
     companion object {
         private const val TAG = "VideoWallpaperService"
-        private const val MAX_CONSECUTIVE_ERROR_RETRIES = 3
+        private const val MAX_RETRIES = 3
+        private const val RETRY_DELAY_MS = 1_000L
+        private const val PROGRESS_CHECK_DELAY_MS = 1_000L
+        private const val PROGRESS_RECHECK_DELAY_MS = 400L
         private const val PREFS_NAME = "settings"
         const val PREF_VIDEO_URI = "selected_video_uri"
 
