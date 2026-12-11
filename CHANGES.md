@@ -70,7 +70,9 @@ Deleted: `VideoFrameRenderer.kt`, `GifPlayer.kt`, `GifPreview.kt`, `res/color/to
 Also deleted: `fastlane/`, upstream's store listing (title, descriptions, release notes, icon and two
 screenshots). It describes upstream's app and its features, and this fork is not published in a store.
 
-Changed only in their package line: `GifDecoder.kt`, `GifFiles.kt`, `GifDecoderTest.kt`. All Kotlin files moved
+`GifDecoder.kt` gained limits on the frame count and on the pixels of all frames together, and
+`GifDecoderTest.kt` tests for them and for randomly damaged files. `GifFiles.kt` changed only in its package
+line. New: `PlaybackRule.kt` and `PlaybackRuleTest.kt`. All Kotlin files moved
 from the package `io.github.codeg0blin.videowallpaper` to `io.github.hervad.idleframe`.
 
 Unchanged: the icon drawings and `LICENSE`. `NOTICE` keeps upstream's text, with a paragraph about the fork

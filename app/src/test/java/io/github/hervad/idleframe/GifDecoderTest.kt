@@ -216,6 +216,119 @@ class GifDecoderTest {
         }
     }
 
+    // --- Limits ----------------------------------------------------------
+
+    @Test
+    fun rejectsMoreFramesThanAllowed() {
+        val frames = List(5) { TestGif.Frame(0, 0, 4, 4, IntArray(16) { 1 }) }
+        val gif = TestGif.build(4, 4, palette, frames)
+        assertEquals(5, GifDecoder.parse(gif, maxFrames = 5).frameCount)
+        expectFormatError { GifDecoder.parse(gif, maxFrames = 4) }
+    }
+
+    @Test
+    fun rejectsMoreTotalPixelsThanAllowed() {
+        val frames = List(5) { TestGif.Frame(0, 0, 4, 4, IntArray(16) { 1 }) }
+        val gif = TestGif.build(4, 4, palette, frames)
+        assertEquals(5, GifDecoder.parse(gif, maxTotalPixels = 80).frameCount)
+        expectFormatError { GifDecoder.parse(gif, maxTotalPixels = 79) }
+    }
+
+    // --- Random damage ---------------------------------------------------
+
+    /**
+     * Damages valid files at random and decodes them. The decoder must either
+     * decode what is there or refuse with GifFormatException, stay inside the
+     * limits it was given, and never fail in any other way. The seed is fixed,
+     * so a failure can be repeated.
+     */
+    @Test(timeout = 120_000)
+    fun randomlyDamagedFilesDecodeOrFailCleanly() {
+        val maxPixels = 64 * 64
+        val maxFrames = 8
+        val maxTotalPixels = 6L * 64 * 64
+        val rnd = Random(20261211)
+        fun indices(w: Int, h: Int) = IntArray(w * h) { rnd.nextInt(256) }
+        val smallPalette = palette.take(4)
+        val bases = listOf(
+            TestGif.build(40, 30, palette, listOf(TestGif.Frame(0, 0, 40, 30, indices(40, 30)))),
+            TestGif.build(
+                32, 32, palette,
+                listOf(
+                    TestGif.Frame(0, 0, 32, 32, indices(32, 32), disposal = 1),
+                    TestGif.Frame(4, 4, 20, 20, indices(20, 20), disposal = 2, transparent = 7),
+                    TestGif.Frame(8, 2, 16, 24, indices(16, 24), disposal = 3, interlace = true),
+                    TestGif.Frame(20, 20, 30, 30, indices(30, 30)) // reaches past the canvas
+                )
+            ),
+            TestGif.build(
+                16, 16, palette,
+                List(6) {
+                    TestGif.Frame(
+                        0, 0, 16, 16, IntArray(256) { rnd.nextInt(4) },
+                        delayCs = it, localPalette = smallPalette
+                    )
+                }
+            )
+        )
+
+        var accepted = 0
+        var refused = 0
+        repeat(60_000) { round ->
+            val bad = damage(bases[round % bases.size], rnd)
+            try {
+                val d = GifDecoder.parse(bad, maxPixels, maxFrames, maxTotalPixels)
+                assertTrue(d.width.toLong() * d.height <= maxPixels)
+                assertTrue(d.frameCount in 1..maxFrames)
+                assertEquals(d.width * d.height, d.pixels.size)
+                // One more than the frame count, so the wrap to the first frame is covered too.
+                // A delay is 20 ms or more: 10 ms and less become MIN_DELAY_MS.
+                // The file format's largest is 655,350 ms.
+                repeat(d.frameCount + 1) { assertTrue(d.advance() in 20..655_350) }
+                accepted++
+            } catch (e: GifFormatException) {
+                refused++
+            } catch (t: Throwable) {
+                throw AssertionError("round $round: ${bad.size} bytes failed with $t", t)
+            }
+        }
+        // Both outcomes must really occur, or the test is not exercising the decoder.
+        assertTrue("accepted $accepted", accepted > 5_000)
+        assertTrue("refused $refused", refused > 5_000)
+    }
+
+    private fun damage(good: ByteArray, rnd: Random): ByteArray {
+        var bad = good.copyOf()
+        when (rnd.nextInt(6)) {
+            // A few bytes changed anywhere, header included.
+            0 -> repeat(1 + rnd.nextInt(8)) { bad[rnd.nextInt(bad.size)] = rnd.nextInt(256).toByte() }
+            // A few bytes changed after the header and the global palette.
+            1 -> repeat(1 + rnd.nextInt(8)) {
+                bad[781 + rnd.nextInt(bad.size - 781)] = rnd.nextInt(256).toByte()
+            }
+            // Cut off.
+            2 -> bad = bad.copyOf(rnd.nextInt(bad.size))
+            // A run of bytes set to the largest value, which makes sizes and counts huge.
+            3 -> {
+                val at = rnd.nextInt(bad.size)
+                for (i in at until minOf(bad.size, at + 1 + rnd.nextInt(4))) bad[i] = 0xFF.toByte()
+            }
+            // A piece removed.
+            4 -> {
+                val at = rnd.nextInt(bad.size)
+                val n = 1 + rnd.nextInt(minOf(64, bad.size - at))
+                bad = bad.copyOfRange(0, at) + bad.copyOfRange(at + n, bad.size)
+            }
+            // A piece repeated.
+            else -> {
+                val at = rnd.nextInt(bad.size)
+                val n = 1 + rnd.nextInt(minOf(64, bad.size - at))
+                bad = bad.copyOfRange(0, at + n) + bad.copyOfRange(at, bad.size)
+            }
+        }
+        return bad
+    }
+
     private fun expectFormatError(block: () -> Unit) {
         try {
             block()

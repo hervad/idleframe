@@ -67,8 +67,9 @@ class GifDecoder private constructor(
 
     /**
      * Composites the next frame into [pixels] and returns its display time in
-     * milliseconds (always at least [MIN_DELAY_MS]). Wraps to the first frame
-     * after the last one.
+     * milliseconds. A delay of 10 ms or less in the file is returned as
+     * [MIN_DELAY_MS]; longer delays are returned as they are, so the smallest
+     * value is 20. Wraps to the first frame after the last one.
      */
     fun advance(): Int {
         val index = nextIndex
@@ -278,11 +279,20 @@ class GifDecoder private constructor(
     }
 
     companion object {
-        /** Frames shorter than this are bumped up, matching browser behaviour for 0/10ms delays. */
+        /** What a frame delay of 0 or 10 ms is replaced with, matching browser behaviour. */
         const val MIN_DELAY_MS = 100
 
         /** Default cap on canvas size (width * height) to keep memory use sane. */
         const val DEFAULT_MAX_PIXELS = 16_000_000
+
+        /** Default cap on the number of frames. */
+        const val DEFAULT_MAX_FRAMES = 2_000
+
+        /**
+         * Default cap on the pixels of all frames added together, which bounds the work of
+         * decoding the whole animation once.
+         */
+        const val DEFAULT_MAX_TOTAL_PIXELS = 2_000_000_000L
 
         private const val MAX_CODES = 4096
         private const val DISPOSE_BACKGROUND = 2
@@ -298,11 +308,19 @@ class GifDecoder private constructor(
         /**
          * Parses the structure of a complete GIF file held in [data].
          *
-         * @throws GifFormatException if it is not a GIF, is too large, or
-         * contains no complete frame. A file truncated after at least one
-         * complete frame is accepted with the frames that survived.
+         * @param maxPixels largest canvas, and largest single frame, in pixels
+         * @param maxFrames largest number of frames
+         * @param maxTotalPixels largest sum of all frames' pixels
+         * @throws GifFormatException if it is not a GIF, exceeds one of the
+         * limits, or contains no complete frame. A file truncated after at
+         * least one complete frame is accepted with the frames that survived.
          */
-        fun parse(data: ByteArray, maxPixels: Int = DEFAULT_MAX_PIXELS): GifDecoder {
+        fun parse(
+            data: ByteArray,
+            maxPixels: Int = DEFAULT_MAX_PIXELS,
+            maxFrames: Int = DEFAULT_MAX_FRAMES,
+            maxTotalPixels: Long = DEFAULT_MAX_TOTAL_PIXELS
+        ): GifDecoder {
             if (!hasGifSignature(data)) throw GifFormatException("Not a GIF file")
             val r = Reader(data)
             r.pos = 6
@@ -322,6 +340,9 @@ class GifDecoder private constructor(
             var gceDisposal = 0
             var gceTransparent = -1
             var gceDelayMs = 0
+            var totalPixels = 0L
+            // Set instead of thrown inside the loop, where a format error only ends the reading.
+            var limitExceeded: String? = null
 
             try {
                 loop@ while (true) {
@@ -358,6 +379,15 @@ class GifDecoder private constructor(
                             r.u8() // LZW minimum code size
                             r.skipSubBlocks()
                             if (w > 0 && h > 0 && w.toLong() * h <= maxPixels) {
+                                totalPixels += w.toLong() * h
+                                if (frames.size >= maxFrames) {
+                                    limitExceeded = "GIF has too many frames"
+                                    break@loop
+                                }
+                                if (totalPixels > maxTotalPixels) {
+                                    limitExceeded = "GIF animation is too large"
+                                    break@loop
+                                }
                                 frames.add(
                                     Frame(
                                         left, top, w, h,
@@ -382,6 +412,7 @@ class GifDecoder private constructor(
                 if (frames.isEmpty()) throw e
             }
 
+            limitExceeded?.let { throw GifFormatException(it) }
             if (frames.isEmpty()) throw GifFormatException("GIF has no frames")
             return GifDecoder(data, width, height, globalPalette, frames)
         }

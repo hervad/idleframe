@@ -8,8 +8,9 @@ What every remaining file does, what it touches, and what is still wrong with it
 - **Method:** every line of every file below was read. Claims about the built app were checked on the debug
   APK with `aapt2` and by listing its contents. Android lint was run.
 - **Not covered:** behaviour on a phone. This state has been built and unit-tested but not yet installed.
-- **Since the audit:** only build files, the manifest's backup setting and one resource folder name changed
-  (section "Build hardening after the audit"). No Kotlin source line changed.
+- **Since the audit:** the build was hardened (section "Build hardening after the audit"), the fork was
+  renamed to Idleframe (package `io.github.hervad.idleframe`), the GIF decoder got two limits (finding A11),
+  and `PlaybackRule.kt` was added: 12 lines of code, one pure function, not called yet.
 
 ## Result in short
 
@@ -157,7 +158,7 @@ Checked on the debug APK of the audited commit:
 | A8 | Nothing pauses playback under Battery Saver or heat; the picker's preview keeps a decoder while hidden; two engines can play at once | Service | | The play rule, the preview rule and the two-engine guard |
 | A9 | A new surface stays black until playback first starts | Service | | One seek to the first frame when ready but not allowed to play |
 | A10 | A clip with a rotation flag is shown distorted | Service | Open decision 6 | The import rule for such clips |
-| A11 | The GIF decoder has no limit on frame count or total memory: a canvas of 16 million pixels needs 64 MB, twice that with one disposal mode, and running out of memory is not handled inside it | `GifDecoder` | N5 | Limits and clean failure in the converter. Not reachable in this state. |
+| A11 | **Partly fixed.** The GIF decoder now limits the frame count (2,000) and the pixels of all frames together (2 billion), and a test decodes 60,000 randomly damaged files. Still open: a canvas of 16 million pixels needs 64 MB, twice that with one disposal mode, and running out of memory is not handled inside it. | `GifDecoder` | N5 | The converter passes a smaller canvas limit and fails cleanly when memory runs out. Not reachable in this state. |
 | A12 | The decoder and `readBytes` ship in the app although nothing calls them | `GifDecoder`, `GifFiles` | | Becomes live code again with the converter |
 | A13 | A player that silently stops delivering frames is not noticed | Service | D13 | The progress check after every start |
 | A14 | **Fixed.** `app/build.gradle.kts` named a ProGuard rules file that does not exist. | Build | | Removed with the reproducible-release change |
