@@ -2,10 +2,12 @@ package io.github.hervad.idleframe
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import android.media.MediaCodec
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
 import android.util.Log
@@ -19,7 +21,8 @@ import java.nio.ByteBuffer
  * app's own storage. That leaves the audio behind (a muted track would still be
  * decoded), and the wallpaper no longer depends on the original file or on a
  * permission to read it. A GIF is converted to video by [GifConverter] and
- * stored the same way.
+ * stored the same way. One small still picture of the clip is kept beside it,
+ * from which the wallpaper tells Android the clip's colours.
  *
  * [import] blocks while it reads and writes files: call it off the main thread.
  */
@@ -38,6 +41,9 @@ internal object ClipImporter {
     private const val TAG = "ClipImporter"
     private const val CLIP_FILE = "clip.mp4"
     private const val TEMP_FILE = "clip.importing"
+    private const val PICTURE_FILE = "clip-picture.png"
+    private const val PICTURE_TEMP_FILE = "clip-picture.importing"
+    private const val PICTURE_SIZE = 128
 
     /** Changes with every import. The wallpaper engines watch this key. */
     const val PREF_CLIP_VERSION = "clip_version"
@@ -52,6 +58,12 @@ internal object ClipImporter {
 
     /** The file the wallpaper plays. It exists once a clip has been imported. */
     fun clipFile(context: Context): File = File(context.filesDir, CLIP_FILE)
+
+    /**
+     * A small still picture of the clip the wallpaper plays. It is missing when
+     * no picture could be taken, and for a clip imported by an earlier version.
+     */
+    fun pictureFile(context: Context): File = File(context.filesDir, PICTURE_FILE)
 
     /** What was stored about the current clip, or null if there is none. */
     fun currentClip(context: Context, prefs: SharedPreferences): Result.Imported? {
@@ -107,6 +119,7 @@ internal object ClipImporter {
     /** Puts the new file in place of the old one in one step, then tells the engines. */
     private fun store(context: Context, prefs: SharedPreferences, temp: File, info: ClipInfo, repeats: Int): Result {
         if (!temp.renameTo(clipFile(context))) return Result.Refused(Reason.FAILED)
+        storePicture(context, info)
         prefs.edit()
             .putLong(PREF_CLIP_VERSION, System.currentTimeMillis())
             .putString(PREF_MIME, info.mime)
@@ -119,6 +132,36 @@ internal object ClipImporter {
             .putLong(PREF_LONGEST_FRAME_MS, info.longestFrameMs)
             .commit()
         return Result.Imported(info, repeats)
+    }
+
+    /**
+     * Keeps one small frame from about a third into the stored clip. The picture
+     * of the clip before is removed first, so that a failure here leaves no
+     * picture rather than the wrong one. A clip without a picture plays as well.
+     */
+    private fun storePicture(context: Context, info: ClipInfo) {
+        val picture = pictureFile(context)
+        val temp = File(context.filesDir, PICTURE_TEMP_FILE)
+        picture.delete()
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(clipFile(context).path)
+            val frame = retriever.getScaledFrameAtTime(
+                info.durationMs * 1000 / 3, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, PICTURE_SIZE, PICTURE_SIZE
+            ) ?: return
+            val written = temp.outputStream().use { frame.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            frame.recycle()
+            if (written) temp.renameTo(picture)
+        } catch (e: Exception) {
+            Log.w(TAG, "No picture of the clip: ${e.javaClass.simpleName}")
+        } finally {
+            temp.delete() // gone already after a successful rename
+            try {
+                retriever.release()
+            } catch (e: Exception) {
+                // Nothing to do: the retriever is not used again.
+            }
+        }
     }
 
     private fun importVideo(context: Context, uri: Uri, prefs: SharedPreferences, temp: File): Result {

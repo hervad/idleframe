@@ -2,12 +2,14 @@
 package io.github.hervad.idleframe
 
 import android.app.KeyguardManager
+import android.app.WallpaperColors
 import android.app.WallpaperManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
@@ -113,6 +115,10 @@ class VideoWallpaperService : WallpaperService() {
         // correct surface without waiting for the next onSurfaceCreated.
         private var currentHolder: SurfaceHolder? = null
 
+        // The clip's colours, read once per clip from the picture kept at import.
+        private var colors: WallpaperColors? = null
+        private var colorsRead = false
+
         override fun onCreate(surfaceHolder: SurfaceHolder) {
             super.onCreate(surfaceHolder)
             powerManager = getSystemService(PowerManager::class.java)
@@ -177,11 +183,32 @@ class VideoWallpaperService : WallpaperService() {
 
         /** Called when the settings file changes: a new clip has been imported. */
         override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
-            val holder = currentHolder ?: return
             if (key != ClipImporter.PREF_CLIP_VERSION) return
+            colorsRead = false
+            notifyColorsChanged()
+            val holder = currentHolder ?: return
             if (isPreview && !visible) return
             failures = 0
             preparePlayer(holder)
+        }
+
+        /**
+         * Tells Android the clip's main colours, from which it can colour its own
+         * theme and choose light or dark text over the wallpaper. They come from
+         * the small picture kept at import; without one, Android gets no colours.
+         */
+        override fun onComputeColors(): WallpaperColors? {
+            if (!colorsRead) {
+                colors = try {
+                    BitmapFactory.decodeFile(ClipImporter.pictureFile(applicationContext).path)?.let { picture ->
+                        WallpaperColors.fromBitmap(picture).also { picture.recycle() }
+                    }
+                } catch (e: RuntimeException) {
+                    null
+                }
+                colorsRead = true
+            }
+            return colors
         }
 
         private fun preparePlayer(holder: SurfaceHolder) {
