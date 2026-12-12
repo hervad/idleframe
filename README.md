@@ -24,8 +24,8 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
   and gives the ffmpeg command that converts it. A very short video is stored as repeats so that it restarts
   less often.
 - A video stored sideways with a rotation flag, as phone cameras store portrait recordings, is stored upright
-  when you choose it. This is the one case in which a video is encoded again: it takes about two and a half
-  times the video's length and costs a little quality.
+  when you choose it. This is the one case in which a video is encoded again: on a Pixel 9a it takes a
+  little less than the video's own length, and it costs a little quality.
 - The video loops, muted, at normal speed, cropped to fill the screen.
 - Set separately for the home screen and the lock screen, only the one that is showing plays. The other
   keeps an idle decoder, so setting it for "Home screen and lock screen" together is the lighter choice.
@@ -60,7 +60,7 @@ three 90-second runs each, radios not counted:
 
 | Limit | Planned |
 | --- | --- |
-| A sideways video that is 10-bit, or longer than about a minute at 1080 × 1920, is refused: storing it upright handles 8-bit video and stops after three minutes of work. | Not planned. Store it upright on a computer: `ffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4` |
+| A sideways video that is 10-bit, or needs more than three minutes of work to store upright (some minutes of 1080 × 1920 video), is refused. | Not planned. Store it upright on a computer: `ffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4` |
 | A stall is noticed by the frame count only for videos of 20 frames per second or more. Slower ones, most GIFs among them, are watched by their playback position alone. | Not planned: the phone's count is of decoded frames, and on a slow video it stands still for seconds while all is well. |
 
 [AUDIT.md](AUDIT.md) lists every known defect.

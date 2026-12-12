@@ -68,10 +68,11 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 - **A GIF with a single frame is refused**, as are GIFs over 50 MB, over 2,000 frames or with a canvas over
   4 million pixels. Transparent areas become black.
 - **A clip stored sideways with a rotation flag is encoded again when it is chosen**, to store it upright.
-  That takes about two and a half times the clip's length on a Pixel 9a and costs a little quality (about
-  50 dB against the original on a test pattern at 12 Mbit/s). A sideways clip that is 10-bit, or needs more
-  than three minutes of work (about a minute of 1080 × 1920 video), is refused; store it upright on a
-  computer, for example with `ffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4`.
+  That takes a little less than the clip's own length on a Pixel 9a (about 15 seconds for 20 seconds of
+  1080 × 1920 video with the release build; three times as long with the debug build) and costs a little
+  quality (about 50 dB against the original on a test pattern at 12 Mbit/s). A sideways clip that is
+  10-bit, or needs more than three minutes of work, is refused; store it upright on a computer, for example
+  with `ffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4`.
 - **The frame count is used to notice a stall only for clips of 20 frames per second or more.** The count
   Android gives is of decoded frames; on a GIF with one frame per second it stood still for more than two
   seconds on a healthy player. Slower clips are watched by their playback position alone.
