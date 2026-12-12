@@ -280,7 +280,7 @@ class VideoWallpaperService : WallpaperService() {
                     positionAtStart = player.currentPosition
                     framesAtStart = framesShown(player)
                     startedAtMs = SystemClock.elapsedRealtime()
-                    handler.postDelayed(progressCheck, PROGRESS_CHECK_DELAY_MS)
+                    handler.postDelayed(progressCheck, StallRule.firstLookMs(longestFrameMs))
                 } else if (!shouldPlay && started) {
                     player.pause()
                     started = false
@@ -316,9 +316,10 @@ class VideoWallpaperService : WallpaperService() {
          *
          * A player can report that it is playing, raise no error, and still
          * deliver no frames; that happened once on a Pixel 9a during testing.
-         * Nothing else would notice, so about a second after every start the
-         * playback position and the player's frame count are compared with
-         * those at the start; [StallRule] says what counts as standing still.
+         * Nothing else would notice, so about a second after every start
+         * (later for a clip that holds a frame long) the playback position and
+         * the player's frame count are compared with those at the start;
+         * [StallRule] says when to look and what counts as standing still.
          * If it does, a second look follows shortly after, so that a clip which
          * happened to loop back to the very same position is not mistaken for
          * a stall. Still the same: the player is replaced.
@@ -425,7 +426,6 @@ class VideoWallpaperService : WallpaperService() {
         private const val TAG = "VideoWallpaperService"
         private const val MAX_RETRIES = 3
         private const val RETRY_DELAY_MS = 1_000L
-        private const val PROGRESS_CHECK_DELAY_MS = 1_000L
         private const val PROGRESS_RECHECK_DELAY_MS = 400L
         private const val PREFS_NAME = "settings"
 

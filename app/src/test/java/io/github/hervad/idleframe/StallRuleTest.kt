@@ -1,5 +1,6 @@
 package io.github.hervad.idleframe
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -46,6 +47,23 @@ class StallRuleTest {
         assertTrue(StallRule.stalled(true, 7, 7, 4200, 2000))
         // 10 frames per second: believed at the first look, one second after the start.
         assertTrue(StallRule.stalled(true, 7, 7, 1000, 100))
+    }
+
+    @Test
+    fun theFirstLookComesWhenTheFrameCountCanBeBelieved() {
+        // Ordinary clips, and clips of unknown timing: one second after the start.
+        for (longest in listOf(0L, 17L, 34L, 100L, 400L)) assertEquals(1000L, StallRule.firstLookMs(longest))
+        // A clip that holds a frame longer is looked at later, and the count is believed then.
+        for (longest in listOf(450L, 1000L, 2400L)) {
+            val look = StallRule.firstLookMs(longest)
+            assertEquals(2 * longest + 200, look)
+            assertTrue("$longest", StallRule.stalled(true, 7, 7, look, longest))
+            assertFalse("$longest", StallRule.stalled(true, 7, 8, look, longest))
+        }
+        // Never later than five seconds; a clip slower than that is judged by its position.
+        assertEquals(5000L, StallRule.firstLookMs(10_000))
+        assertFalse(StallRule.stalled(true, 7, 7, 5000, 10_000))
+        assertTrue(StallRule.stalled(false, 7, 7, 5000, 10_000))
     }
 
     @Test
