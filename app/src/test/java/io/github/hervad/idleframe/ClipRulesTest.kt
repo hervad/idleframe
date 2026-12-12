@@ -31,6 +31,31 @@ class ClipRulesTest {
     }
 
     @Test
+    fun theLongestFrameIsTheLargestGapBetweenFramesInShowingOrder() {
+        // Evenly spaced at 30 frames a second: every frame stays one thirtieth of a second.
+        val even = LongArray(30) { it * 33_333L }
+        assertEquals(33_333L, ClipRules.longestFrameUs(even, 1_000_000L - 10))
+        // One frame held for two seconds in the middle.
+        assertEquals(2_000_000L, ClipRules.longestFrameUs(longArrayOf(0, 100_000, 2_100_000, 2_200_000), 2_300_000))
+        // Stored in decoding order, which is not showing order.
+        assertEquals(40_000L, ClipRules.longestFrameUs(longArrayOf(0, 120_000, 40_000, 80_000), 160_000))
+    }
+
+    @Test
+    fun theLastFrameStaysUntilThePassEnds() {
+        assertEquals(1_500_000L, ClipRules.longestFrameUs(longArrayOf(0, 100_000, 200_000), 1_700_000))
+        // A clip whose first frame is not at zero: the pass still ends one pass length after it.
+        assertEquals(100_000L, ClipRules.longestFrameUs(longArrayOf(500_000, 600_000, 700_000), 300_000))
+        // One frame: it stays for the whole pass.
+        assertEquals(4_000_000L, ClipRules.longestFrameUs(longArrayOf(0), 4_000_000))
+    }
+
+    @Test
+    fun noFramesMeansAnUnknownLongestFrame() {
+        assertEquals(0L, ClipRules.longestFrameUs(LongArray(0), 1_000_000))
+    }
+
+    @Test
     fun clipsOfFiveSecondsOrMoreAreStoredOnce() {
         assertEquals(1, ClipRules.repeats(5_000))
         assertEquals(1, ClipRules.repeats(9_700))

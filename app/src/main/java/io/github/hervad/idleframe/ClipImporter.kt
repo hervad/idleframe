@@ -48,6 +48,7 @@ internal object ClipImporter {
     private const val PREF_FPS = "clip_fps"
     private const val PREF_TEN_BIT = "clip_ten_bit"
     private const val PREF_REPEATS = "clip_repeats"
+    private const val PREF_LONGEST_FRAME_MS = "clip_longest_frame_ms"
 
     /** The file the wallpaper plays. It exists once a clip has been imported. */
     fun clipFile(context: Context): File = File(context.filesDir, CLIP_FILE)
@@ -61,10 +62,14 @@ internal object ClipImporter {
             height = prefs.getInt(PREF_HEIGHT, 0),
             durationMs = prefs.getLong(PREF_DURATION_MS, 0),
             framesPerSecond = prefs.getFloat(PREF_FPS, 0f).toDouble(),
-            tenBit = prefs.getBoolean(PREF_TEN_BIT, false)
+            tenBit = prefs.getBoolean(PREF_TEN_BIT, false),
+            longestFrameMs = longestFrameMs(prefs)
         )
         return Result.Imported(info, prefs.getInt(PREF_REPEATS, 1))
     }
+
+    /** How long the stored clip's longest-standing frame stays up; 0 if it was not recorded. */
+    fun longestFrameMs(prefs: SharedPreferences): Long = prefs.getLong(PREF_LONGEST_FRAME_MS, 0)
 
     /**
      * Imports the file behind [uri]. One import runs at a time. On any refusal
@@ -111,6 +116,7 @@ internal object ClipImporter {
             .putFloat(PREF_FPS, info.framesPerSecond.toFloat())
             .putBoolean(PREF_TEN_BIT, info.tenBit)
             .putInt(PREF_REPEATS, repeats)
+            .putLong(PREF_LONGEST_FRAME_MS, info.longestFrameMs)
             .commit()
         return Result.Imported(info, repeats)
     }
@@ -143,6 +149,8 @@ internal object ClipImporter {
             val sample = MediaCodec.BufferInfo()
             var bytes = 0L
             var frames = 0
+            // When each frame of the first pass is shown, for the longest-frame time.
+            var timesUs = LongArray(1024)
             var firstUs = Long.MAX_VALUE
             var lastUs = Long.MIN_VALUE
             // Length of one pass, known after the first: every later pass is shifted by a multiple of it.
@@ -164,6 +172,8 @@ internal object ClipImporter {
                     bytes += read
                     if (bytes > ClipRules.MAX_STORED_BYTES) return Result.Refused(Reason.TOO_LARGE)
                     if (pass == 0) {
+                        if (frames == timesUs.size) timesUs = timesUs.copyOf(frames * 2)
+                        timesUs[frames] = timeUs
                         frames++
                         if (timeUs < firstUs) firstUs = timeUs
                         if (timeUs > lastUs) lastUs = timeUs
@@ -188,7 +198,8 @@ internal object ClipImporter {
                 height = format.intOr(MediaFormat.KEY_HEIGHT, 0),
                 durationMs = passUs / 1000,
                 framesPerSecond = if (passUs > 0) frames * 1_000_000.0 / passUs else 0.0,
-                tenBit = isTenBit(format)
+                tenBit = isTenBit(format),
+                longestFrameMs = (ClipRules.longestFrameUs(timesUs.copyOf(frames), passUs) + 999) / 1000
             )
 
             return store(context, prefs, temp, info, repeats)

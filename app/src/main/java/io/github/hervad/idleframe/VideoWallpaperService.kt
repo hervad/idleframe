@@ -12,6 +12,7 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
@@ -36,7 +37,7 @@ import android.view.SurfaceHolder
  * for Battery Saver, thermal and unlock changes only while it is visible, so
  * nothing wakes the app while the wallpaper is hidden.
  *
- * When the player fails, or starts without the picture moving, the engine
+ * When the player fails, or starts without the picture moving ([StallRule]), the engine
  * prepares a new one after a short wait, a few times at most, and tries afresh
  * the next time the wallpaper is shown. The saved selection is never deleted
  * here: only the user changes it, in the settings screen.
@@ -60,9 +61,13 @@ class VideoWallpaperService : WallpaperService() {
         private val handler = Handler(Looper.getMainLooper())
         private val retryPrepare = Runnable { currentHolder?.let { preparePlayer(it) } }
 
-        // The playback position right after the last start(), and the two looks
-        // at it that follow. See checkProgress().
+        // The playback position and the player's frame count right after the last
+        // start(), when that was, and the two looks that follow. See checkProgress().
         private var positionAtStart = 0
+        private var framesAtStart = StallRule.UNKNOWN
+        private var startedAtMs = 0L
+        // How long the clip's longest frame stays up; read when a player is prepared.
+        private var longestFrameMs = 0L
         private val progressCheck = Runnable { checkProgress(lastLook = false) }
         private val progressRecheck = Runnable { checkProgress(lastLook = true) }
 
@@ -185,6 +190,7 @@ class VideoWallpaperService : WallpaperService() {
 
             val clip = ClipImporter.clipFile(applicationContext)
             if (!clip.exists()) return // nothing has been chosen yet
+            longestFrameMs = prefs?.let { ClipImporter.longestFrameMs(it) } ?: 0L
 
             try {
                 val player = MediaPlayer()
@@ -245,6 +251,8 @@ class VideoWallpaperService : WallpaperService() {
                     player.start()
                     started = true
                     positionAtStart = player.currentPosition
+                    framesAtStart = framesShown(player)
+                    startedAtMs = SystemClock.elapsedRealtime()
                     handler.postDelayed(progressCheck, PROGRESS_CHECK_DELAY_MS)
                 } else if (!shouldPlay && started) {
                     player.pause()
@@ -282,8 +290,9 @@ class VideoWallpaperService : WallpaperService() {
          * A player can report that it is playing, raise no error, and still
          * deliver no frames; that happened once on a Pixel 9a during testing.
          * Nothing else would notice, so about a second after every start the
-         * playback position is compared with the one at the start. If it is
-         * the same, a second look follows shortly after, so that a clip which
+         * playback position and the player's frame count are compared with
+         * those at the start; [StallRule] says what counts as standing still.
+         * If it does, a second look follows shortly after, so that a clip which
          * happened to loop back to the very same position is not mistaken for
          * a stall. Still the same: the player is replaced.
          */
@@ -295,14 +304,26 @@ class VideoWallpaperService : WallpaperService() {
             } catch (e: IllegalStateException) {
                 false
             }
+            val framesNow = framesShown(player)
+            val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
             when {
-                moved -> failures = 0
+                !StallRule.stalled(moved, framesAtStart, framesNow, elapsedMs, longestFrameMs) -> failures = 0
                 !lastLook -> handler.postDelayed(progressRecheck, PROGRESS_RECHECK_DELAY_MS)
                 else -> {
-                    Log.w(TAG, "Playback did not move after start")
+                    Log.w(TAG, "Playback did not move after start: position moved $moved, frames $framesAtStart to $framesNow")
                     retryLater()
                 }
             }
+        }
+
+        /**
+         * How many frames the player has shown since it was prepared, by its own
+         * count, or [StallRule.UNKNOWN] if it does not say.
+         */
+        private fun framesShown(player: MediaPlayer): Int = try {
+            player.metrics?.getInt(MediaPlayer.MetricsConstants.FRAMES, StallRule.UNKNOWN) ?: StallRule.UNKNOWN
+        } catch (e: RuntimeException) {
+            StallRule.UNKNOWN
         }
 
         private fun cancelProgressCheck() {

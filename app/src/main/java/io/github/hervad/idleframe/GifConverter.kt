@@ -120,6 +120,7 @@ internal object GifConverter {
             // Both are known once the animation has been written once.
             var passUs = 0L
             var repeats = 1
+            var longestDelayMs = 0
 
             while (!outputDone) {
                 if (SystemClock.elapsedRealtime() > deadline) throw IllegalStateException("time limit")
@@ -134,6 +135,7 @@ internal object GifConverter {
                             fillYuv(image, gif.pixels, gif.width, gif.height, scale)
                             codec.queueInputBuffer(inIndex, 0, width * height * 3 / 2, timeUs, 0)
                             timeUs += delayMs * 1000L
+                            longestDelayMs = maxOf(longestDelayMs, delayMs)
                             framesIn++
                             if (framesIn == gif.frameCount) {
                                 passUs = timeUs
@@ -177,7 +179,8 @@ internal object GifConverter {
                 height = height,
                 durationMs = passUs / 1000,
                 framesPerSecond = if (passUs > 0) gif.frameCount * 1_000_000.0 / passUs else 0.0,
-                tenBit = false
+                tenBit = false,
+                longestFrameMs = longestDelayMs.toLong()
             )
             return Converted(info, repeats)
         } finally {

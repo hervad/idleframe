@@ -8,7 +8,9 @@ internal data class ClipInfo(
     /** Length of the clip as chosen, before any repeating. */
     val durationMs: Long,
     val framesPerSecond: Double,
-    val tenBit: Boolean
+    val tenBit: Boolean,
+    /** How long the clip's longest-standing frame stays up; 0 if unknown. Read by [StallRule]. */
+    val longestFrameMs: Long = 0
 )
 
 /**
@@ -43,6 +45,22 @@ internal object ClipRules {
      * Every restart of a looping clip holds the picture for a frame or two, so
      * a very short clip is stored as repeats to make restarts rare.
      */
+    /**
+     * How long the longest-standing frame of a clip stays up, in microseconds.
+     *
+     * @param frameTimesUs when each frame of one pass is shown, in any order (a file stores
+     *   frames in decoding order, which is not always showing order)
+     * @param passUs the length of the pass, which ends when the last frame's time is over
+     */
+    fun longestFrameUs(frameTimesUs: LongArray, passUs: Long): Long {
+        if (frameTimesUs.isEmpty()) return 0
+        val sorted = frameTimesUs.sortedArray()
+        // The last frame stays up until the pass ends.
+        var longest = sorted[0] + passUs - sorted[sorted.size - 1]
+        for (i in 1 until sorted.size) longest = maxOf(longest, sorted[i] - sorted[i - 1])
+        return maxOf(longest, 0)
+    }
+
     fun repeats(durationMs: Long): Int {
         if (durationMs <= 0 || durationMs >= SHORT_CLIP_MS) return 1
         return ((MIN_STORED_MS + durationMs - 1) / durationMs).toInt()
