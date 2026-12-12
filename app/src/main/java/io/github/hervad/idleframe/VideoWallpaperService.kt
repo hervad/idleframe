@@ -30,7 +30,8 @@ import android.view.SurfaceHolder
  * this app, and everything in this file runs on the main thread.
  *
  * Whether the video plays is decided by [PlaybackRule] alone: the wallpaper
- * must be visible, Battery Saver off and the phone not hot, and an engine set
+ * must be visible, Battery Saver off and the phone not too hot (it stops at
+ * thermal status SEVERE and resumes at LIGHT or cooler), and an engine set
  * for one screen only plays only while that screen shows. The engine listens
  * for Battery Saver, thermal and unlock changes only while it is visible, so
  * nothing wakes the app while the wallpaper is hidden.
@@ -80,7 +81,8 @@ class VideoWallpaperService : WallpaperService() {
         // the wallpaper becomes visible and kept current by the two listeners
         // below, which are registered only while it is visible.
         private var batterySaver = false
-        private var thermalStatus = PowerManager.THERMAL_STATUS_NONE
+        // Kept across hidden periods on purpose: see PlaybackRule.tooHot().
+        private var tooHot = false
         private var locked = false
         private var listening = false
         private lateinit var powerManager: PowerManager
@@ -98,7 +100,7 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         private val thermalListener = PowerManager.OnThermalStatusChangedListener { status ->
-            thermalStatus = status
+            tooHot = PlaybackRule.tooHot(tooHot, status)
             updatePlayback()
         }
 
@@ -255,7 +257,7 @@ class VideoWallpaperService : WallpaperService() {
         }
 
         private fun shouldPlay(): Boolean =
-            PlaybackRule.shouldPlay(visible, batterySaver, thermalStatus, screens(), locked)
+            PlaybackRule.shouldPlay(visible, batterySaver, tooHot, screens(), locked)
 
         /**
          * Which screens this engine was set for. Set for home and lock screen
@@ -333,7 +335,7 @@ class VideoWallpaperService : WallpaperService() {
         private fun startListening() {
             if (listening) return
             batterySaver = powerManager.isPowerSaveMode
-            thermalStatus = powerManager.currentThermalStatus
+            tooHot = PlaybackRule.tooHot(tooHot, powerManager.currentThermalStatus)
             locked = keyguardManager.isKeyguardLocked
             // Only Android itself can send these broadcasts; no other app has to reach the receiver.
             val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
