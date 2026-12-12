@@ -20,8 +20,9 @@ import java.nio.ByteBuffer
  * Of a video, only the video track is copied, without re-encoding, into the
  * app's own storage. That leaves the audio behind (a muted track would still be
  * decoded), and the wallpaper no longer depends on the original file or on a
- * permission to read it. A GIF is converted to video by [GifConverter] and
- * stored the same way. One small still picture of the clip is kept beside it,
+ * permission to read it. A video that is stored turned is first stored upright
+ * by [ClipRotator], the one case in which a video is re-encoded. A GIF is
+ * converted to video by [GifConverter] and stored the same way. One small still picture of the clip is kept beside it,
  * from which the wallpaper tells Android the clip's colours.
  *
  * [import] blocks while it reads and writes files: call it off the main thread.
@@ -36,11 +37,13 @@ internal object ClipImporter {
         class Refused(val reason: Reason) : Result()
     }
 
+    /** [ROTATED]: the video is stored turned and could not be stored upright. */
     enum class Reason { GIF_UNUSABLE, NO_VIDEO, ROTATED, TOO_LARGE, FAILED }
 
     private const val TAG = "ClipImporter"
     private const val CLIP_FILE = "clip.mp4"
     private const val TEMP_FILE = "clip.importing"
+    private const val UPRIGHT_FILE = "clip.turning"
     private const val PICTURE_FILE = "clip-picture.png"
     private const val PICTURE_TEMP_FILE = "clip-picture.importing"
     private const val PICTURE_SIZE = 128
@@ -86,15 +89,18 @@ internal object ClipImporter {
     /**
      * Imports the file behind [uri]. One import runs at a time. On any refusal
      * or failure the clip that was in place before stays untouched.
+     *
+     * @param onTurning called, on the calling thread, when the video turns out to be
+     *   stored turned and is about to be stored upright, which takes a while
      */
     @Synchronized
-    fun import(context: Context, uri: Uri, prefs: SharedPreferences): Result {
+    fun import(context: Context, uri: Uri, prefs: SharedPreferences, onTurning: () -> Unit = {}): Result {
         val temp = File(context.filesDir, TEMP_FILE)
         // Decided by the file's first bytes, not by its name or declared type.
         return if (GifFiles.looksLikeGif(context.contentResolver, uri)) {
             importGif(context, uri, prefs, temp)
         } else {
-            importVideo(context, uri, prefs, temp)
+            importVideo(context, uri, prefs, temp, onTurning)
         }
     }
 
@@ -164,18 +170,26 @@ internal object ClipImporter {
         }
     }
 
-    private fun importVideo(context: Context, uri: Uri, prefs: SharedPreferences, temp: File): Result {
+    /**
+     * Copies the video track of [uri], or of [upright] if that is given: the same
+     * video stored upright by [ClipRotator], which this function makes when needed.
+     */
+    private fun importVideo(
+        context: Context, uri: Uri, prefs: SharedPreferences, temp: File, onTurning: () -> Unit, upright: File? = null
+    ): Result {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         try {
-            extractor.setDataSource(context, uri, null)
+            if (upright != null) extractor.setDataSource(upright.path) else extractor.setDataSource(context, uri, null)
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             } ?: return Result.Refused(Reason.NO_VIDEO)
             val format = extractor.getTrackFormat(track)
             if (ClipRules.isRotated(format.intOr(MediaFormat.KEY_ROTATION, 0))) {
-                return Result.Refused(Reason.ROTATED)
+                // Turning works on 8-bit video only, and is done once.
+                if (upright != null || isTenBit(format)) return Result.Refused(Reason.ROTATED)
+                return importTurned(context, uri, prefs, temp, onTurning)
             }
             extractor.selectTrack(track)
 
@@ -263,6 +277,25 @@ internal object ClipImporter {
             }
             extractor.release()
             temp.delete() // gone already after a successful rename
+        }
+    }
+
+    /** Stores the video upright in a file of its own, imports that file and removes it. */
+    private fun importTurned(
+        context: Context, uri: Uri, prefs: SharedPreferences, temp: File, onTurning: () -> Unit
+    ): Result {
+        val upright = File(context.filesDir, UPRIGHT_FILE)
+        try {
+            onTurning()
+            try {
+                ClipRotator.turnUpright(context, uri, upright)
+            } catch (e: Exception) {
+                Log.w(TAG, "Turning failed: ${e.javaClass.simpleName}")
+                return Result.Refused(Reason.ROTATED)
+            }
+            return importVideo(context, uri, prefs, temp, onTurning, upright)
+        } finally {
+            upright.delete()
         }
     }
 

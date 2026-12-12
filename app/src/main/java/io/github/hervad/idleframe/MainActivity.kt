@@ -123,7 +123,9 @@ class MainActivity : Activity() {
         setWallpaperButton.isEnabled = false
         val appContext = applicationContext
         importExecutor.execute {
-            val result = ClipImporter.import(appContext, uri, prefs)
+            val result = ClipImporter.import(appContext, uri, prefs, onTurning = {
+                runOnUiThread { if (!isDestroyed) statusText.setText(R.string.turning) }
+            })
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 pickButton.isEnabled = true

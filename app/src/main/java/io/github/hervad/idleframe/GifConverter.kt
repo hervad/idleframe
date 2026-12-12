@@ -67,7 +67,7 @@ internal object GifConverter {
     }
 
     /** The name of Android's software H.264 encoder, or null if the phone has none. */
-    private fun softwareEncoderName(): String? =
+    fun softwareEncoderName(): String? =
         MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull {
             it.isEncoder && it.isSoftwareOnly && it.supportedTypes.any { type -> type.equals(MIME, ignoreCase = true) }
         }?.name

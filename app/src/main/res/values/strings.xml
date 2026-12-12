@@ -7,6 +7,7 @@
     <string name="pick_video">Choose Video or GIF</string>
     <string name="no_video_selected">No video selected</string>
     <string name="importing">Importing…</string>
+    <string name="turning">This video is stored sideways, as phone cameras store portrait recordings. Storing it upright, which can take a minute…</string>
     <string name="clip_summary">%1$d × %2$d, %3$s frames per second, %4$s seconds</string>
     <string name="clip_repeats">Stored as %1$d repeats, so that it restarts less often.</string>
     <string name="kept_previous">The video chosen before was kept:</string>
@@ -15,7 +16,7 @@
     <string name="warn_over_30_fps">This video has more than 30 frames per second, which costs battery.</string>
     <string name="warn_fix">To convert it on a computer:\nffmpeg -i in.mp4 -vf scale=1080:-2,fps=30 -pix_fmt yuv420p -c:v libx264 -an out.mp4</string>
     <string name="refuse_no_video">This file has no video in it.</string>
-    <string name="refuse_rotated">This video is stored sideways with a rotation flag, as phone cameras store portrait recordings. It would be shown distorted. To store it upright on a computer:\nffmpeg -i in.mp4 -c:v libx264 -an out.mp4</string>
+    <string name="refuse_rotated">This video is stored sideways, as phone cameras store portrait recordings, and could not be stored upright on this phone: it is 10-bit, too long, or of a size the phone cannot encode. To store it upright on a computer:\nffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4</string>
     <string name="refuse_too_large">This video is larger than %1$d MB. Choose a shorter one.</string>
     <string name="refuse_failed">This video could not be imported. Converting it usually helps:\nffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4</string>
     <string name="set_wallpaper">Set as Wallpaper</string>
