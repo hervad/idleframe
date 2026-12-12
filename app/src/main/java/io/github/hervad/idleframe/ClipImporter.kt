@@ -292,6 +292,9 @@ internal object ClipImporter {
             } catch (e: Exception) {
                 Log.w(TAG, "Turning failed: ${e.javaClass.simpleName}")
                 return Result.Refused(Reason.ROTATED)
+            } catch (e: OutOfMemoryError) {
+                // A picture too large to hold in memory a few times over.
+                return Result.Refused(Reason.ROTATED)
             }
             return importVideo(context, uri, prefs, temp, onTurning, upright)
         } finally {
