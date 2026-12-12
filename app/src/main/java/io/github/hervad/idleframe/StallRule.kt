@@ -13,7 +13,7 @@ package io.github.hervad.idleframe
 internal object StallRule {
 
     /** A frame count that could not be read. */
-    const val UNKNOWN = -1
+    const val UNKNOWN = -1L
 
     /**
      * How long to wait, beyond the clip's longest frame, before a frame count
@@ -47,8 +47,8 @@ internal object StallRule {
      */
     fun stalled(
         positionMoved: Boolean,
-        framesAtStart: Int,
-        framesNow: Int,
+        framesAtStart: Long,
+        framesNow: Long,
         elapsedMs: Long,
         longestFrameMs: Long
     ): Boolean {

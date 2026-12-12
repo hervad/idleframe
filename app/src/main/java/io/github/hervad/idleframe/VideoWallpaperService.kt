@@ -348,8 +348,9 @@ class VideoWallpaperService : WallpaperService() {
          * How many frames the player has shown since it was prepared, by its own
          * count, or [StallRule.UNKNOWN] if it does not say.
          */
-        private fun framesShown(player: MediaPlayer): Int = try {
-            player.metrics?.getInt(MediaPlayer.MetricsConstants.FRAMES, StallRule.UNKNOWN) ?: StallRule.UNKNOWN
+        private fun framesShown(player: MediaPlayer): Long = try {
+            // Android stores this count as a long; asked for as an int it reads as missing.
+            player.metrics?.getLong(MediaPlayer.MetricsConstants.FRAMES, StallRule.UNKNOWN) ?: StallRule.UNKNOWN
         } catch (e: RuntimeException) {
             StallRule.UNKNOWN
         }
