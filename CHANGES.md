@@ -46,26 +46,35 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 
 | Change | Why |
 | --- | --- |
-| One rule (`PlaybackRule`) decides whether the video plays: visible, Battery Saver off, thermal status below SEVERE. One function starts and pauses. | Upstream played whenever visible, and could call `start()` before the player was ready |
+| One rule (`PlaybackRule`) decides whether the video plays: visible, Battery Saver off, not too hot. One function starts and pauses. | Upstream played whenever visible, and could call `start()` before the player was ready |
+| "Too hot" begins at thermal status SEVERE and ends only at LIGHT or cooler | A phone hovering at one threshold would start and stop the wallpaper again and again |
 | Battery Saver and thermal changes are followed only while the wallpaper is visible | Nothing should wake the app while it is hidden |
 | Set separately for home and lock screen, an engine plays only while its own screen shows (locked or unlocked, read when the wallpaper becomes visible and on the unlock broadcast) | Android runs two engines then, and two decoders were once measured running at once on the home screen |
 | The first frame is shown when the player becomes ready while paused | A new wallpaper surface is otherwise black |
 | The preview in the system's wallpaper picker releases its decoder while hidden | It held a second decoder next to the wallpaper's own |
 | Errors: retries after 1, 2 and 3 seconds, then none until the wallpaper is shown again. The saved selection is never deleted. | Upstream retried at once inside the error callback and deleted the selection on some errors |
-| About a second after every start, the playback position is checked; a player that has not moved is replaced | A player once froze while reporting that it was playing |
+| About a second after every start, the playback position is checked, and for videos of 20 frames per second or more also the player's count of decoded frames (`StallRule`); a player that has not moved is replaced | A player once froze while reporting that it was playing; its frame count stood still |
 | Logs carry the kind of an exception, never the exception or a file link | An exception's message can contain the link of the user's file |
 | Import: the chosen file's video track is copied, without re-encoding, into the app's storage, on a background thread; the wallpaper plays only that copy | No audio is decoded; the original can be moved or deleted; no lasting permission is held; no file is opened on the main thread |
-| Import refuses clips with a rotation flag and warns about 10-bit, oversized and fast clips | Direct output shows rotated clips distorted; the others cost battery or risk a freeze |
+| Import stores a clip with a rotation flag upright first (`ClipRotator`): each frame is decoded, turned in memory (`PlaneTurn`) and encoded again as H.264, with the platform's own decoder and encoder | Direct output shows rotated clips distorted, and phone cameras store portrait recordings this way. Upstream's renderer corrected it with OpenGL while playing; here it is done once, at import. |
+| Import warns about 10-bit, oversized and fast clips | They cost battery or risk a freeze |
+| Import keeps one small frame of the clip; the wallpaper answers Android's question for its colours from it (`onComputeColors`) | The system's colour theme and the text over the wallpaper can follow the clip |
 | Clips shorter than 5 seconds are stored as repeats of at least 10 seconds | Every restart of a loop holds the picture for a frame or two |
 | A GIF is converted to H.264 video at import, each frame keeping its own delay; the phone's default encoder is tried first, then Android's software encoder | One playback path for videos and GIFs; no GIF parsing in the wallpaper service |
+| A GIF of at most 512 × 512 pixels is stored at twice its size (or a larger even multiple); a larger one gets the average colour of each two-by-two block | Video stores colour at half the resolution of brightness. At its own size a line one pixel wide lost its colour: a test GIF of pixel art compared with its video at 11 dB before and 43 dB after. |
 
 ## Known limits of the current state
 
 - **A GIF with a single frame is refused**, as are GIFs over 50 MB, over 2,000 frames or with a canvas over
   4 million pixels. Transparent areas become black.
-- **A clip stored sideways with a rotation flag is refused.** Phone cameras store portrait recordings this
-  way. Upstream's renderer corrected it; direct output cannot. Store such a clip upright on a computer, for
-  example with `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4`.
+- **A clip stored sideways with a rotation flag is encoded again when it is chosen**, to store it upright.
+  That takes about two and a half times the clip's length on a Pixel 9a and costs a little quality (about
+  50 dB against the original on a test pattern at 12 Mbit/s). A sideways clip that is 10-bit, or needs more
+  than three minutes of work (about a minute of 1080 × 1920 video), is refused; store it upright on a
+  computer, for example with `ffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4`.
+- **The frame count is used to notice a stall only for clips of 20 frames per second or more.** The count
+  Android gives is of decoded frames; on a GIF with one frame per second it stood still for more than two
+  seconds on a healthy player. Slower clips are watched by their playback position alone.
 - The defects still open are listed in [AUDIT.md](AUDIT.md).
 
 ## Files changed from upstream
@@ -91,7 +100,8 @@ screenshots). It describes upstream's app and its features, and this fork is not
 
 `GifDecoder.kt` gained limits on the frame count and on the pixels of all frames together, and
 `GifDecoderTest.kt` tests for them and for randomly damaged files. `GifFiles.kt` changed only in its package
-line. New: `PlaybackRule.kt`, `ClipRules.kt`, `ClipImporter.kt`, `GifConverter.kt` and the tests `PlaybackRuleTest.kt` and
+line. New: `PlaybackRule.kt`, `StallRule.kt`, `ClipRules.kt`, `ClipImporter.kt`, `ClipRotator.kt`, `PlaneTurn.kt`,
+`GifConverter.kt` and the tests `PlaybackRuleTest.kt`, `StallRuleTest.kt`, `PlaneTurnTest.kt` and
 `ClipRulesTest.kt`. All Kotlin files moved
 from the package `io.github.codeg0blin.videowallpaper` to `io.github.hervad.idleframe`.
 

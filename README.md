@@ -16,20 +16,26 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 
 - You choose a video or a GIF with Android's file picker and set it through Android's own wallpaper picker.
 - A GIF is converted to video once, when you choose it, and then plays like any video: with the phone's
-  hardware decoder, and with no GIF data read while the wallpaper runs.
+  hardware decoder, and with no GIF data read while the wallpaper runs. A small GIF is stored at twice its
+  size, so that fine lines keep their colours.
 - The app keeps its own copy of the video, without the sound track. The original file can be moved or
   deleted afterwards, and the app holds no permission to read it.
 - It says so when a video is not ideal (10-bit, more pixels than the screen, more than 30 frames per second)
   and gives the ffmpeg command that converts it. A very short video is stored as repeats so that it restarts
   less often.
+- A video stored sideways with a rotation flag, as phone cameras store portrait recordings, is stored upright
+  when you choose it. This is the one case in which a video is encoded again: it takes about two and a half
+  times the video's length and costs a little quality.
 - The video loops, muted, at normal speed, cropped to fill the screen.
 - Set separately for the home screen and the lock screen, only the one that is showing plays. The other
   keeps an idle decoder, so setting it for "Home screen and lock screen" together is the lighter choice.
 - While the wallpaper is hidden (an app is open, the screen is off, the always-on display is showing), the
   player is paused. It is also paused under Battery Saver and when the phone is hot, and then shows a still
-  frame.
+  frame. Stopped for heat, it starts again only when the phone has cooled well below that point, so it does
+  not start and stop at the threshold.
 - If the player fails or stalls, it is replaced after a short wait, a few times at most. The chosen video is
   never forgotten because of a playback error.
+- Android is told the video's main colours, so the system's colour theme can follow the wallpaper.
 - No ads, no analytics, no network access.
 
 ## What it costs
@@ -54,7 +60,8 @@ three 90-second runs each, radios not counted:
 
 | Limit | Planned |
 | --- | --- |
-| A video stored sideways with a rotation flag is refused. Phone cameras store portrait recordings this way. | Not decided. Until then, store it upright on a computer: `ffmpeg -i in.mp4 -c:v libx264 -an out.mp4` |
+| A sideways video that is 10-bit, or longer than about a minute at 1080 × 1920, is refused: storing it upright handles 8-bit video and stops after three minutes of work. | Not planned. Store it upright on a computer: `ffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4` |
+| A stall is noticed by the frame count only for videos of 20 frames per second or more. Slower ones, most GIFs among them, are watched by their playback position alone. | Not planned: the phone's count is of decoded frames, and on a slow video it stands still for seconds while all is well. |
 
 [AUDIT.md](AUDIT.md) lists every known defect.
 
