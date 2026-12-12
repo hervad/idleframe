@@ -34,6 +34,14 @@ internal object GifConverter {
     /** Largest GIF canvas that is converted, in pixels (2,000 by 2,000). */
     const val MAX_CANVAS_PIXELS = 4_000_000
 
+    /**
+     * A GIF with at most this many pixels (512 by 512) is stored at twice its size, or a
+     * larger even multiple. Video keeps colour at half the resolution of brightness, so at
+     * its own size a line one pixel wide would share its colour with its neighbour and lose
+     * it. Doubled, every pixel of the GIF has a colour sample of its own.
+     */
+    private const val MAX_PIXELS_FOR_EVEN_SCALE = 512 * 512
+
     /** A conversion that takes longer than this is given up. */
     private const val TIME_LIMIT_MS = 120_000L
 
@@ -85,12 +93,13 @@ internal object GifConverter {
             val caps = codec.codecInfo.getCapabilitiesForType(MIME).videoCapabilities
                 ?: throw IllegalStateException("not a video encoder")
 
-            // Encoders need aligned dimensions and have a smallest size. A tiny GIF is scaled up
-            // by a whole factor, which keeps pixel edges sharp; then the picture is padded with
-            // black to the alignment.
-            var scale = 1
+            // Encoders need aligned dimensions and have a smallest size. A small GIF is scaled up
+            // by an even whole factor, which keeps pixel edges sharp and their colours apart; then
+            // the picture is padded with black to the alignment. A large GIF keeps its size.
+            val step = if (gif.width.toLong() * gif.height <= MAX_PIXELS_FOR_EVEN_SCALE) 2 else 1
+            var scale = step
             while (gif.width * scale < caps.supportedWidths.lower || gif.height * scale < caps.supportedHeights.lower) {
-                scale++
+                scale += step
             }
             val width = roundUp(gif.width * scale, maxOf(2, caps.widthAlignment))
             val height = roundUp(gif.height * scale, maxOf(2, caps.heightAlignment))
@@ -207,7 +216,9 @@ internal object GifConverter {
 
     /**
      * Writes one ARGB frame into the encoder's YUV 4:2:0 image (BT.601, limited range).
-     * Transparent pixels and the padding become black.
+     * Transparent pixels and the padding become black. Each colour sample covers two by two
+     * pixels of the picture and gets their average colour; with an even [scale] those four
+     * are one pixel of the GIF, so no colour is mixed.
      */
     private fun fillYuv(image: Image, argb: IntArray, gifWidth: Int, gifHeight: Int, scale: Int) {
         val width = image.width
@@ -219,17 +230,33 @@ internal object GifConverter {
         val uBuffer = uPlane.buffer
         val vBuffer = vPlane.buffer
         val yRow = ByteArray(width)
-        for (y in 0 until height) {
+        // The colour shown at a place of the scaled picture, as 0xRRGGBB: black where the GIF
+        // is transparent and in the padding.
+        fun shown(x: Int, y: Int): Int {
+            val sourceX = x / scale
             val sourceY = y / scale
+            if (sourceY >= gifHeight || sourceX >= gifWidth) return 0
+            val colour = argb[sourceY * gifWidth + sourceX]
+            return if ((colour ushr 24) >= 128) colour and 0xFFFFFF else 0
+        }
+        val mixColours = scale % 2 != 0
+        for (y in 0 until height) {
             for (x in 0 until width) {
-                val sourceX = x / scale
-                val colour = if (sourceY < gifHeight && sourceX < gifWidth) argb[sourceY * gifWidth + sourceX] else 0
-                val opaque = (colour ushr 24) >= 128
-                val r = if (opaque) (colour shr 16) and 0xFF else 0
-                val g = if (opaque) (colour shr 8) and 0xFF else 0
-                val b = if (opaque) colour and 0xFF else 0
+                val colour = shown(x, y)
+                var r = (colour shr 16) and 0xFF
+                var g = (colour shr 8) and 0xFF
+                var b = colour and 0xFF
                 yRow[x] = (((66 * r + 129 * g + 25 * b + 128) shr 8) + 16).toByte()
                 if (y and 1 == 0 && x and 1 == 0) {
+                    if (mixColours) {
+                        // The sizes are even, so the three neighbours exist.
+                        val right = shown(x + 1, y)
+                        val below = shown(x, y + 1)
+                        val across = shown(x + 1, y + 1)
+                        r = (r + ((right shr 16) and 0xFF) + ((below shr 16) and 0xFF) + ((across shr 16) and 0xFF) + 2) / 4
+                        g = (g + ((right shr 8) and 0xFF) + ((below shr 8) and 0xFF) + ((across shr 8) and 0xFF) + 2) / 4
+                        b = (b + (right and 0xFF) + (below and 0xFF) + (across and 0xFF) + 2) / 4
+                    }
                     val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
                     val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
                     uBuffer.put((y / 2) * uPlane.rowStride + (x / 2) * uPlane.pixelStride, u.toByte())
