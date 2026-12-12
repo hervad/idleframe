@@ -14,7 +14,6 @@ import android.media.MediaPlayer
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
@@ -64,10 +63,9 @@ class VideoWallpaperService : WallpaperService() {
         private val retryPrepare = Runnable { currentHolder?.let { preparePlayer(it) } }
 
         // The playback position and the player's frame count right after the last
-        // start(), when that was, and the two looks that follow. See checkProgress().
+        // start(), and the two looks that follow. See checkProgress().
         private var positionAtStart = 0
         private var framesAtStart = StallRule.UNKNOWN
-        private var startedAtMs = 0L
         // How long the clip's longest frame stays up; read when a player is prepared.
         private var longestFrameMs = 0L
         private val progressCheck = Runnable { checkProgress(lastLook = false) }
@@ -279,8 +277,7 @@ class VideoWallpaperService : WallpaperService() {
                     started = true
                     positionAtStart = player.currentPosition
                     framesAtStart = framesShown(player)
-                    startedAtMs = SystemClock.elapsedRealtime()
-                    handler.postDelayed(progressCheck, StallRule.firstLookMs(longestFrameMs))
+                    handler.postDelayed(progressCheck, PROGRESS_CHECK_DELAY_MS)
                 } else if (!shouldPlay && started) {
                     player.pause()
                     started = false
@@ -316,10 +313,9 @@ class VideoWallpaperService : WallpaperService() {
          *
          * A player can report that it is playing, raise no error, and still
          * deliver no frames; that happened once on a Pixel 9a during testing.
-         * Nothing else would notice, so about a second after every start
-         * (later for a clip that holds a frame long) the playback position and
-         * the player's frame count are compared with those at the start;
-         * [StallRule] says when to look and what counts as standing still.
+         * Nothing else would notice, so about a second after every start the
+         * playback position and the player's frame count are compared with
+         * those at the start; [StallRule] says what counts as standing still.
          * If it does, a second look follows shortly after, so that a clip which
          * happened to loop back to the very same position is not mistaken for
          * a stall. Still the same: the player is replaced.
@@ -333,9 +329,8 @@ class VideoWallpaperService : WallpaperService() {
                 false
             }
             val framesNow = framesShown(player)
-            val elapsedMs = SystemClock.elapsedRealtime() - startedAtMs
             when {
-                !StallRule.stalled(moved, framesAtStart, framesNow, elapsedMs, longestFrameMs) -> failures = 0
+                !StallRule.stalled(moved, framesAtStart, framesNow, longestFrameMs) -> failures = 0
                 !lastLook -> handler.postDelayed(progressRecheck, PROGRESS_RECHECK_DELAY_MS)
                 else -> {
                     Log.w(TAG, "Playback did not move after start: position moved $moved, frames $framesAtStart to $framesNow")
@@ -427,6 +422,7 @@ class VideoWallpaperService : WallpaperService() {
         private const val TAG = "VideoWallpaperService"
         private const val MAX_RETRIES = 3
         private const val RETRY_DELAY_MS = 1_000L
+        private const val PROGRESS_CHECK_DELAY_MS = 1_000L
         private const val PROGRESS_RECHECK_DELAY_MS = 400L
         private const val PREFS_NAME = "settings"
 

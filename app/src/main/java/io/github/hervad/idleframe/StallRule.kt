@@ -5,8 +5,14 @@ package io.github.hervad.idleframe
  *
  * A player can report that it is playing, raise no error, and still show no
  * new picture. Two signs are read a moment after every start: the playback
- * position, and the player's own count of the frames it has shown. Either one
- * standing still means a stall.
+ * position, and the player's own count of the frames it has decoded. Either
+ * one standing still means a stall.
+ *
+ * The count is believed only for clips of at least 20 frames per second. The
+ * decoder works a few frames ahead of the screen, and for a slow clip it then
+ * waits for seconds with its count unchanged: measured on a Pixel 9a, the
+ * count of a healthy player showing a GIF of one frame per second stood still
+ * for more than two seconds. A slow clip is judged by its position alone.
  *
  * No android.* imports, so every case is unit-tested on a plain JVM.
  */
@@ -16,46 +22,29 @@ internal object StallRule {
     const val UNKNOWN = -1L
 
     /**
-     * How long to wait, beyond the clip's longest frame, before a frame count
-     * that has not grown is believed. Covers the decoder getting going again.
+     * The longest frame time, in milliseconds, of a clip whose frame count is
+     * believed: 20 frames per second. About a second after a start, a healthy
+     * player of such a clip has decoded twenty frames or more.
      */
-    private const val MARGIN_MS = 200L
-
-    /** The first look after a start is never earlier than this, and never later than [LATEST_FIRST_LOOK_MS]. */
-    private const val EARLIEST_FIRST_LOOK_MS = 1_000L
-    private const val LATEST_FIRST_LOOK_MS = 5_000L
+    const val MAX_FRAME_MS_FOR_COUNT = 50L
 
     /**
-     * How long after a start to look for the first time: a second for ordinary
-     * clips, later for a clip that holds a frame long, so that by then the frame
-     * count can be believed. A clip that holds a frame for more than about 2.4
-     * seconds is looked at after 5 seconds and judged by its position alone.
-     */
-    fun firstLookMs(longestFrameMs: Long): Long =
-        (2 * longestFrameMs + MARGIN_MS).coerceIn(EARLIEST_FIRST_LOOK_MS, LATEST_FIRST_LOOK_MS)
-
-    /**
-     * True if playback has stalled.
+     * True if playback has stalled. To be asked about a second after the start, or later.
      *
      * @param positionMoved the playback position differs from the one at the start
-     * @param framesAtStart the player's frame count right after the start, or [UNKNOWN]
+     * @param framesAtStart the player's frame count right after the start, or [UNKNOWN].
+     *   A player that has decoded nothing yet has no count; that is taken as zero.
      * @param framesNow the count now, or [UNKNOWN]
-     * @param elapsedMs time since the start
      * @param longestFrameMs how long the clip's longest-standing frame stays up, or 0 if
-     *   unknown. A slow GIF holds one frame for seconds; in that time a healthy player
-     *   shows nothing new, so the count is believed only after twice that long.
+     *   unknown (a clip stored by an earlier version)
      */
-    fun stalled(
-        positionMoved: Boolean,
-        framesAtStart: Long,
-        framesNow: Long,
-        elapsedMs: Long,
-        longestFrameMs: Long
-    ): Boolean {
+    fun stalled(positionMoved: Boolean, framesAtStart: Long, framesNow: Long, longestFrameMs: Long): Boolean {
         if (!positionMoved) return true
-        // No count, or a count that went down (a new player): the position alone decides.
-        if (framesAtStart < 0 || framesNow < framesAtStart) return false
-        if (longestFrameMs <= 0 || elapsedMs < 2 * longestFrameMs + MARGIN_MS) return false
-        return framesNow == framesAtStart
+        // A slow clip, or one of unknown timing: the position alone decides.
+        if (longestFrameMs <= 0 || longestFrameMs > MAX_FRAME_MS_FOR_COUNT) return false
+        if (framesNow < 0) return false
+        val before = maxOf(framesAtStart, 0)
+        // A count that went down belongs to another player.
+        return framesNow == before
     }
 }
