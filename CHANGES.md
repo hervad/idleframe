@@ -23,7 +23,7 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | `READ_EXTERNAL_STORAGE` and `READ_MEDIA_VIDEO` permissions | Never used. Files come from the system picker, which needs no permission. |
 | Playback speed slider | The clip always plays at normal speed. This also removes a start, set-speed, pause sequence that ran while the wallpaper was hidden. |
 | Fit mode | The clip always fills the screen. |
-| In-app preview (`VideoView`, `GifPreview.kt`) | The system wallpaper picker already shows a live preview before anything is applied. |
+| Upstream's in-app previews (`VideoView`, `GifPreview.kt`) | They came with the libraries and the GIF player. The system wallpaper picker also shows a live preview before anything is applied. The settings screen plays the stored clip again since 2026-12-13, written anew (see below). |
 | Runtime GIF playback (`GifPlayer.kt`, the renderer's bitmap path) | GIFs were decoded frame by frame inside the long-running wallpaper service. They are now converted to video once, when the file is chosen (`GifConverter.kt`). |
 | OpenGL renderer (`VideoFrameRenderer.kt`, 798 lines) and its render thread | The decoder now writes straight to the wallpaper surface, and Android's crop scaling mode fills the screen. Measured on a Pixel 9a: the same centre crop for clips stored upright, about 130 MB less memory, a third of the CPU time. |
 | AndroidX and Material (7 libraries), view binding | The settings screen is built from Android's own widgets. The libraries also added a permission to the merged manifest; without them the app declares none. |
@@ -63,6 +63,9 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | Import leaves out a short black ending (at most three frames and 200 ms, straight after a picture as bright as half a second before; `ClipRules.trailingBlack`). For a video the copy stops at the first sample, in file order, shown at or after it (`ClipRules.samplesToKeep`); a GIF is converted without those frames. The settings screen says how many frames went. | Some files end on a black frame that is not part of the picture; it showed as a blink at every restart |
 | A GIF is converted to H.264 video at import, each frame keeping its own delay; the phone's default encoder is tried first, then Android's software encoder | One playback path for videos and GIFs; no GIF parsing in the wallpaper service |
 | A GIF of at most 512 × 512 pixels is stored at twice its size (or a larger even multiple); a larger one gets the average colour of each two-by-two block | Video stores colour at half the resolution of brightness. At its own size a line one pixel wide lost its colour: a test GIF of pixel art compared with its video at 11 dB before and 43 dB after. |
+| The settings screen plays the stored clip, looping, in a rounded frame of the clip's shape (a `TextureView` and a `MediaPlayer` of Android's own). The player exists only while the screen is in front | Without it the screen did not show what had been chosen. The wallpaper itself is hidden behind the screen then and paused; Android's wallpaper picker, which opens over the screen, gets the decoder back |
+| The settings screen says whether Idleframe is the wallpaper on the home screen, the lock screen or both (`WallpaperManager.getWallpaperInfo`), read every time the screen comes to the front | Android's wallpaper picker reports nothing back, so nothing confirmed that the wallpaper had been set |
+| The settings screen uses the phone's own theme, light or dark, and its colour roles (`@android:color/system_*`, Android 14); round-ended buttons, of which the next step is the filled one; a long text scrolls in its place | It was dark only, in fixed colours, with the platform's default buttons |
 
 ## Known limits of the current state
 
@@ -83,6 +86,8 @@ standard library, and play one muted, looping clip at the lowest battery cost th
   frames after its last sync frame (import would have to decode them all to look). A black frame at the
   start of a file always stays. Leaving the ending out can cost up to a second and a quarter of a video,
   because frames stored after the black one are shown before it and may need it.
+- **While the settings screen is in front, a second decoder plays the clip in it.** The wallpaper is behind
+  the screen then and paused, and the screen's player is released as soon as the screen is left.
 - The defects still open are listed in [AUDIT.md](AUDIT.md).
 
 ## Files changed from upstream
@@ -91,15 +96,15 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | --- | --- |
 | `app/src/main/AndroidManifest.xml` | Storage permissions removed |
 | `app/src/main/java/.../VideoWallpaperService.kt` | Speed, Fit, GIF playback and the renderer removed; direct output added; settings file opened without AndroidX |
-| `app/src/main/java/.../MainActivity.kt` | Rewritten on `android.app.Activity`; speed, Fit and both previews removed; GIFs refused |
+| `app/src/main/java/.../MainActivity.kt` | Rewritten on `android.app.Activity`; speed, Fit and upstream's previews removed; import, the clip playing in the screen and the wallpaper line added |
 | `app/src/main/res/layout/activity_main.xml` | Rewritten with platform widgets |
-| `app/src/main/res/values/themes.xml`, `colors.xml`, `strings.xml` | Platform theme; unused entries removed; texts no longer mention GIFs |
+| `app/src/main/res/values/themes.xml`, `colors.xml`, `strings.xml` | The phone's own theme (`Theme.DeviceDefault.DayNight`) and colour roles, with the dark ones in `values-night/`; unused entries removed |
 | `app/build.gradle.kts`, `build.gradle.kts`, `gradle.properties` | All runtime dependencies and view binding removed; new plugin version; SDK levels; reproducible release |
 | `gradle/wrapper/*`, `gradlew`, `gradlew.bat` | Regenerated by Gradle 9.6.1; download pinned by checksum |
 | `app/src/main/res/mipmap-anydpi-v26/` | Renamed to `mipmap-anydpi/`: the version suffix means nothing when Android 14 is required |
 | `ATTRIBUTION.md` | Brought in line with the code that is left |
 | `strings.xml`, `themes.xml`, `settings.gradle.kts`, `AndroidManifest.xml`, `app/build.gradle.kts` | New app name, theme name, project name and application ID |
-| `.gitattributes`, `CHANGES.md`, `AUDIT.md`, `scripts/check.sh`, `scripts/sign.sh`, `.github/workflows/check.yml`, `gradle/verification-metadata.xml`, `res/xml/data_extraction_rules.xml` | Added |
+| `.gitattributes`, `CHANGES.md`, `AUDIT.md`, `scripts/check.sh`, `scripts/sign.sh`, `.github/workflows/check.yml`, `gradle/verification-metadata.xml`, `res/xml/data_extraction_rules.xml`, `res/values-night/`, `res/values/bools.xml`, `res/color/button_*.xml`, `res/drawable/button_*.xml`, `res/drawable/preview_card.xml`, `res/drawable/ic_is_wallpaper.xml` | Added |
 
 Deleted: `VideoFrameRenderer.kt`, `GifPlayer.kt`, `GifPreview.kt`, `res/color/toggle_bg.xml`,
 `res/color/toggle_text.xml`.

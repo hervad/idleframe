@@ -15,6 +15,9 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 ## What it does
 
 - You choose a video or a GIF with Android's file picker and set it through Android's own wallpaper picker.
+- The app's one screen shows the chosen clip playing, says what was stored, and says whether Idleframe is
+  your wallpaper on the home screen, the lock screen or both. It follows the phone's light or dark theme
+  and its colours.
 - A GIF is converted to video once, when you choose it, and then plays like any video: with the phone's
   hardware decoder, and with no GIF data read while the wallpaper runs. A small GIF is stored at twice its
   size, so that fine lines keep their colours.
@@ -72,13 +75,13 @@ three 90-second runs each, radios not counted:
 
 ## What changed from upstream
 
-Removed: the storage permissions, the speed slider, Fit mode, the in-app preview, runtime GIF playback, the
+Removed: the storage permissions, the speed slider, Fit mode, upstream's in-app previews, runtime GIF playback, the
 OpenGL renderer, and AndroidX and Material. Added: a current toolchain, checked downloads, a reproducible
 release build and a check script. [CHANGES.md](CHANGES.md) gives the reason for each.
 
 | | Upstream 1.3.0 | Idleframe |
 | --- | --- | --- |
-| Kotlin source | 2,408 lines | 865 lines |
+| Kotlin source | 2,408 lines | 2,729 lines (865 after the removals; import, GIF conversion, storing a video upright and the checks on playback were written since) |
 | Permissions | 3 | 0 |
 | Libraries besides Kotlin's standard library | 7 | 0 |
 | Minimum Android version | 8.0 | 14 |

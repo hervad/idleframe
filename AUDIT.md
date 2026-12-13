@@ -20,7 +20,11 @@ What every remaining file does, what it touches, and what is still wrong with it
   for one screen only was limited to that screen, and import was
   added (`ClipImporter.kt`, `ClipRules.kt`, a rewritten `MainActivity.kt`). These later changes were written
   and tested step by step, each tried on a Pixel 9a; the line counts and the file-by-file notes below still
-  describe the audited commit.
+  describe the audited commit. On 2026-12-13 the settings screen got the clip playing in it (a `TextureView`
+  and a second `MediaPlayer`, alive only while the screen is in front), a line saying whether Idleframe is the
+  wallpaper (`WallpaperManager.getWallpaperInfo`, which answers for the app's own package without a `queries`
+  entry), and the phone's own theme and colours in place of fixed dark ones. The resources are still texts,
+  colours, shapes and a theme: nothing executable.
 
 ## Result in short
 
