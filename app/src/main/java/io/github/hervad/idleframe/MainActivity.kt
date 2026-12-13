@@ -32,6 +32,7 @@ class MainActivity : Activity() {
 
     private lateinit var prefs: SharedPreferences
     private lateinit var statusText: TextView
+    private lateinit var wallpaperStateText: TextView
     private lateinit var pickButton: Button
     private lateinit var setWallpaperButton: Button
 
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         findViewById<TextView>(R.id.versionText).text = getString(R.string.version_format, appVersionName())
         statusText = findViewById(R.id.statusText)
+        wallpaperStateText = findViewById(R.id.wallpaperStateText)
         pickButton = findViewById(R.id.pickButton)
         setWallpaperButton = findViewById(R.id.setWallpaperButton)
 
@@ -57,6 +59,37 @@ class MainActivity : Activity() {
         setWallpaperButton.setOnClickListener {
             launchLiveWallpaperPicker()
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Also the way back from the system's wallpaper picker, which reports nothing itself.
+        showWallpaperState()
+    }
+
+    /**
+     * Says on which screens this app is the wallpaper now. Android tells an app
+     * about a live wallpaper only if it may see that wallpaper's app, which is
+     * always so for its own.
+     */
+    private fun showWallpaperState() {
+        val manager = WallpaperManager.getInstance(this)
+        val home = manager.getWallpaperInfo(WallpaperManager.FLAG_SYSTEM)?.packageName == packageName
+        // Without a wallpaper of its own, the lock screen shows the home screen's.
+        val lockHasItsOwn = manager.getWallpaperId(WallpaperManager.FLAG_LOCK) > 0
+        val lock = if (lockHasItsOwn) {
+            manager.getWallpaperInfo(WallpaperManager.FLAG_LOCK)?.packageName == packageName
+        } else {
+            home
+        }
+        wallpaperStateText.setText(
+            when {
+                home && lock -> R.string.state_both
+                home -> R.string.state_home
+                lock -> R.string.state_lock
+                else -> R.string.state_none
+            }
+        )
     }
 
     override fun onDestroy() {
