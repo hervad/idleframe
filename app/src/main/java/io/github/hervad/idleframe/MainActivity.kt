@@ -42,6 +42,8 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var clipPicture: ImageView
     private lateinit var previewFrame: View
+    private lateinit var previewCard: View
+    private lateinit var emptyText: View
     private lateinit var clipPreview: TextureView
 
     /** Plays the stored clip in this screen while the screen is in front. */
@@ -62,6 +64,10 @@ class MainActivity : Activity() {
         statusText = findViewById(R.id.statusText)
         clipPicture = findViewById(R.id.clipPicture)
         previewFrame = findViewById(R.id.previewFrame)
+        previewCard = findViewById(R.id.previewCard)
+        emptyText = findViewById(R.id.emptyText)
+        // A long text (warnings, a refusal) takes at most this share of the screen's height.
+        statusText.maxHeight = windowManager.currentWindowMetrics.bounds.height() * 3 / 10
         clipPreview = findViewById(R.id.clipPreview)
         clipPreview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
             override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
@@ -158,11 +164,11 @@ class MainActivity : Activity() {
         val scale = minOf(roomWidth.toFloat() / info.width, roomHeight.toFloat() / info.height)
         val width = maxOf(1, (info.width * scale).toInt())
         val height = maxOf(1, (info.height * scale).toInt())
-        val params = clipPreview.layoutParams
+        val params = previewCard.layoutParams
         if (params.width != width || params.height != height) {
             params.width = width
             params.height = height
-            clipPreview.layoutParams = params
+            previewCard.layoutParams = params
         }
     }
 
@@ -189,6 +195,12 @@ class MainActivity : Activity() {
                 else -> R.string.state_none
             }
         )
+        // A tick when it is the wallpaper somewhere; quieter text when it is not.
+        val isWallpaper = home || lock
+        wallpaperStateText.setCompoundDrawablesRelativeWithIntrinsicBounds(
+            if (isWallpaper) R.drawable.ic_is_wallpaper else 0, 0, 0, 0
+        )
+        wallpaperStateText.setTextColor(getColor(if (isWallpaper) R.color.on_surface else R.color.on_surface_variant))
     }
 
     override fun onDestroy() {
@@ -250,13 +262,13 @@ class MainActivity : Activity() {
      * read it lasts while this screen is open, which is all the import needs.
      */
     private fun importPicked(uri: Uri) {
-        statusText.setText(R.string.importing)
+        showProgress(R.string.importing)
         pickButton.isEnabled = false
         setWallpaperButton.isEnabled = false
         val appContext = applicationContext
         importExecutor.execute {
             val result = ClipImporter.import(appContext, uri, prefs, onTurning = {
-                runOnUiThread { if (!isDestroyed) statusText.setText(R.string.turning) }
+                runOnUiThread { if (!isDestroyed) showProgress(R.string.turning) }
             })
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
@@ -279,8 +291,11 @@ class MainActivity : Activity() {
         // The still picture import kept of the clip; a clip without one shows none.
         val picture = if (current != null) BitmapFactory.decodeFile(ClipImporter.pictureFile(this).path) else null
         clipPicture.setImageBitmap(picture)
-        clipPicture.visibility = if (picture != null) View.VISIBLE else View.GONE
-        clipPreview.visibility = if (current != null) View.VISIBLE else View.GONE
+        previewCard.visibility = if (current != null) View.VISIBLE else View.GONE
+        emptyText.visibility = if (current == null) View.VISIBLE else View.GONE
+        // One main action at a time: choosing a clip first, then setting it as the wallpaper.
+        styleButton(pickButton, main = current == null)
+        styleButton(setWallpaperButton, main = current != null)
         fitPreview()
         // A new clip has taken the stored file's place: play that one.
         startPreview()
@@ -289,9 +304,7 @@ class MainActivity : Activity() {
             lines.add(note)
             if (current != null) lines.add(getString(R.string.kept_previous))
         }
-        if (current == null) {
-            if (note == null) lines.add(getString(R.string.no_video_selected))
-        } else {
+        if (current != null) {
             lines.add(summaryText(current))
             val screen = windowManager.maximumWindowMetrics.bounds
             val warnings = ClipRules.warnings(current.info, screen.width().toLong() * screen.height())
@@ -309,6 +322,20 @@ class MainActivity : Activity() {
             if (warnings.isNotEmpty()) lines.add(getString(R.string.warn_fix))
         }
         statusText.text = lines.joinToString("\n\n")
+        statusText.visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
+        statusText.scrollTo(0, 0)
+    }
+
+    private fun showProgress(text: Int) {
+        statusText.setText(text)
+        statusText.visibility = View.VISIBLE
+        statusText.scrollTo(0, 0)
+    }
+
+    /** The filled look for the screen's [main] action, the quieter one for the other. */
+    private fun styleButton(button: Button, main: Boolean) {
+        button.setBackgroundResource(if (main) R.drawable.button_filled else R.drawable.button_tonal)
+        button.setTextColor(getColorStateList(if (main) R.color.button_filled_text else R.color.button_tonal_text))
     }
 
     private fun summaryText(clip: ClipImporter.Result.Imported): String {

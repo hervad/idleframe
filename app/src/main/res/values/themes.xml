@@ -1,9 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Android's own dark Material theme; no support library. -->
-    <style name="Theme.Idleframe" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/background</item>
-        <item name="android:colorPrimary">@color/accent</item>
-        <item name="android:colorAccent">@color/accent</item>
+    <!-- The phone's own theme, light or dark as the phone is set; no support library. -->
+    <style name="Theme.Idleframe" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/surface</item>
+        <item name="android:colorAccent">@color/primary</item>
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_bars</item>
+    </style>
+
+    <!-- A button as high as a thumb is wide, with fully round ends and a quiet label. -->
+    <style name="Button">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:paddingStart">24dp</item>
+        <item name="android:paddingEnd">24dp</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:letterSpacing">0.01</item>
+        <item name="android:stateListAnimator">@null</item>
+    </style>
+
+    <!-- The screen's main action. -->
+    <style name="Button.Filled">
+        <item name="android:background">@drawable/button_filled</item>
+        <item name="android:textColor">@color/button_filled_text</item>
+    </style>
+
+    <!-- The other action. -->
+    <style name="Button.Tonal">
+        <item name="android:background">@drawable/button_tonal</item>
+        <item name="android:textColor">@color/button_tonal_text</item>
     </style>
 </resources>

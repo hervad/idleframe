@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The colours of the phone's own theme (Android 14 and later), light. The dark ones are in values-night. -->
 <resources>
-    <color name="background">#0E0F12</color>
-    <color name="accent">#6C5CE7</color>
-    <color name="text_primary">#F5F5F7</color>
-    <color name="text_secondary">#9A9CA5</color>
+    <color name="surface">@android:color/system_surface_light</color>
+    <color name="surface_container">@android:color/system_surface_container_light</color>
+    <color name="on_surface">@android:color/system_on_surface_light</color>
+    <color name="on_surface_variant">@android:color/system_on_surface_variant_light</color>
+    <color name="primary">@android:color/system_primary_light</color>
+    <color name="on_primary">@android:color/system_on_primary_light</color>
+    <color name="secondary_container">@android:color/system_secondary_container_light</color>
+    <color name="on_secondary_container">@android:color/system_on_secondary_container_light</color>
 </resources>
