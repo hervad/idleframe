@@ -80,10 +80,32 @@ internal object GifConverter {
             it.isEncoder && it.isSoftwareOnly && it.supportedTypes.any { type -> type.equals(MIME, ignoreCase = true) }
         }?.name
 
+    /**
+     * How many frames of the animation to convert: all of them, or fewer if it ends
+     * on a black frame ([ClipRules.trailingBlack]). Draws the animation once to
+     * look at its first frame and its last few.
+     */
+    private fun framesWithoutBlackEnd(gif: GifDecoder, deadline: Long): Int {
+        val all = gif.frameCount
+        val startsUs = LongArray(all)
+        val black = BooleanArray(all)
+        var timeUs = 0L
+        gif.rewind()
+        for (index in 0 until all) {
+            if (SystemClock.elapsedRealtime() > deadline) throw IllegalStateException("time limit")
+            startsUs[index] = timeUs
+            timeUs += gif.advance() * 1000L
+            if (index == 0 || index >= all - 1 - ClipRules.MAX_TRAILING_BLACK_FRAMES) black[index] = ClipRules.isBlack(gif.pixels)
+        }
+        return all - ClipRules.trailingBlack(startsUs, timeUs) { index -> black[index] }
+    }
+
     private fun convertWith(encoderName: String?, gifBytes: ByteArray, out: File, deadline: Long): Converted {
         val gif = GifDecoder.parse(gifBytes, maxPixels = MAX_CANVAS_PIXELS)
         // A still picture is not an animation: as a video it would be the same frame over and over.
         if (gif.frameCount < 2) throw GifFormatException("GIF has a single frame")
+        // All frames, or all but a black ending that would blink at every restart.
+        val frames = framesWithoutBlackEnd(gif, deadline)
 
         val codec = if (encoderName != null) MediaCodec.createByCodecName(encoderName)
         else MediaCodec.createEncoderByType(MIME)
@@ -137,8 +159,8 @@ internal object GifConverter {
                 if (!inputDone) {
                     val inIndex = codec.dequeueInputBuffer(STEP_TIMEOUT_US)
                     if (inIndex >= 0) {
-                        if (framesIn < gif.frameCount * repeats) {
-                            if (framesIn % gif.frameCount == 0) gif.rewind()
+                        if (framesIn < frames * repeats) {
+                            if (framesIn % frames == 0) gif.rewind()
                             val delayMs = gif.advance()
                             val image = codec.getInputImage(inIndex) ?: throw IllegalStateException("no input image")
                             fillYuv(image, gif.pixels, gif.width, gif.height, scale)
@@ -146,7 +168,7 @@ internal object GifConverter {
                             timeUs += delayMs * 1000L
                             longestDelayMs = maxOf(longestDelayMs, delayMs)
                             framesIn++
-                            if (framesIn == gif.frameCount) {
+                            if (framesIn == frames) {
                                 passUs = timeUs
                                 repeats = ClipRules.repeats(passUs / 1000)
                             }
@@ -187,9 +209,10 @@ internal object GifConverter {
                 width = width,
                 height = height,
                 durationMs = passUs / 1000,
-                framesPerSecond = if (passUs > 0) gif.frameCount * 1_000_000.0 / passUs else 0.0,
+                framesPerSecond = if (passUs > 0) frames * 1_000_000.0 / passUs else 0.0,
                 tenBit = false,
-                longestFrameMs = longestDelayMs.toLong()
+                longestFrameMs = longestDelayMs.toLong(),
+                leftOutFrames = gif.frameCount - frames
             )
             return Converted(info, repeats)
         } finally {
