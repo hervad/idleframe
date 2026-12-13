@@ -8,9 +8,12 @@ import android.content.ComponentName
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
+import android.view.View
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
@@ -32,6 +35,7 @@ class MainActivity : Activity() {
 
     private lateinit var prefs: SharedPreferences
     private lateinit var statusText: TextView
+    private lateinit var clipPicture: ImageView
     private lateinit var wallpaperStateText: TextView
     private lateinit var pickButton: Button
     private lateinit var setWallpaperButton: Button
@@ -44,6 +48,7 @@ class MainActivity : Activity() {
         setContentView(R.layout.activity_main)
         findViewById<TextView>(R.id.versionText).text = getString(R.string.version_format, appVersionName())
         statusText = findViewById(R.id.statusText)
+        clipPicture = findViewById(R.id.clipPicture)
         wallpaperStateText = findViewById(R.id.wallpaperStateText)
         pickButton = findViewById(R.id.pickButton)
         setWallpaperButton = findViewById(R.id.setWallpaperButton)
@@ -177,6 +182,10 @@ class MainActivity : Activity() {
     private fun showCurrentClip(note: String?) {
         val current = ClipImporter.currentClip(this, prefs)
         setWallpaperButton.isEnabled = current != null
+        // The still picture import kept of the clip; a clip without one shows none.
+        val picture = if (current != null) BitmapFactory.decodeFile(ClipImporter.pictureFile(this).path) else null
+        clipPicture.setImageBitmap(picture)
+        clipPicture.visibility = if (picture != null) View.VISIBLE else View.GONE
         val lines = ArrayList<String>()
         if (note != null) {
             lines.add(note)

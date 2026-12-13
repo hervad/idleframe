@@ -22,8 +22,9 @@ import java.nio.ByteBuffer
  * decoded), and the wallpaper no longer depends on the original file or on a
  * permission to read it. A video that is stored turned is first stored upright
  * by [ClipRotator], the one case in which a video is re-encoded. A GIF is
- * converted to video by [GifConverter] and stored the same way. One small still picture of the clip is kept beside it,
- * from which the wallpaper tells Android the clip's colours.
+ * converted to video by [GifConverter] and stored the same way. One still picture
+ * of the clip is kept beside it: the wallpaper tells Android the clip's colours
+ * from it, and the settings screen shows it.
  *
  * [import] blocks while it reads and writes files: call it off the main thread.
  */
@@ -46,7 +47,7 @@ internal object ClipImporter {
     private const val UPRIGHT_FILE = "clip.turning"
     private const val PICTURE_FILE = "clip-picture.png"
     private const val PICTURE_TEMP_FILE = "clip-picture.importing"
-    private const val PICTURE_SIZE = 128
+    private const val PICTURE_SIZE = 480
 
     /** Changes with every import. The wallpaper engines watch this key. */
     const val PREF_CLIP_VERSION = "clip_version"
@@ -73,7 +74,7 @@ internal object ClipImporter {
     fun clipFile(context: Context): File = File(context.filesDir, CLIP_FILE)
 
     /**
-     * A small still picture of the clip the wallpaper plays. It is missing when
+     * A still picture of the clip the wallpaper plays, at most 480 pixels a side. It is missing when
      * no picture could be taken, and for a clip imported by an earlier version.
      */
     fun pictureFile(context: Context): File = File(context.filesDir, PICTURE_FILE)
