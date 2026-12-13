@@ -6,14 +6,14 @@
     <string name="empty_hint">No video chosen yet.\nChoose a video or a GIF to play as your wallpaper.</string>
     <string name="pick_video">Choose video or GIF</string>
     <string name="importing">Importing…</string>
-    <string name="converting">This video is stored sideways or is heavier than a wallpaper needs. Converting it, which can take a minute or more: %1$d percent done…</string>
+    <string name="converting">This video is stored turned or is heavier than a wallpaper needs. Converting it, which can take a minute or more: %1$d percent done…</string>
     <string name="clip_summary">%1$d × %2$d, %3$s frames per second, %4$s seconds</string>
     <string name="clip_left_out">Fixed a blink: the file ended on a black frame. Frames left out at the end: %1$d.</string>
     <string name="clip_repeats">Stored as %1$d repeats, so that it restarts less often.</string>
     <string name="clip_converted">Converted to suit the wallpaper. The file itself: %1$s.</string>
     <string name="source_summary">%1$d × %2$d, %3$s frames per second</string>
     <string name="source_ten_bit">10-bit</string>
-    <string name="source_turned">stored sideways</string>
+    <string name="source_turned">stored turned</string>
     <string name="kept_previous">The video chosen before was kept:</string>
     <string name="warn_ten_bit">This video is 10-bit. Phones can freeze on 10-bit video.</string>
     <string name="warn_more_pixels">This video has more pixels than the screen. The extra ones cost battery and are not seen.</string>
