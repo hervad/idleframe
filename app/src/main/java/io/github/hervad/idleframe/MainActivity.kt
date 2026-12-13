@@ -262,13 +262,14 @@ class MainActivity : Activity() {
      * read it lasts while this screen is open, which is all the import needs.
      */
     private fun importPicked(uri: Uri) {
-        showProgress(R.string.importing)
+        showProgress(getString(R.string.importing))
         pickButton.isEnabled = false
         setWallpaperButton.isEnabled = false
         val appContext = applicationContext
+        val screenPixels = screenPixels()
         importExecutor.execute {
-            val result = ClipImporter.import(appContext, uri, prefs, onTurning = {
-                runOnUiThread { if (!isDestroyed) showProgress(R.string.turning) }
+            val result = ClipImporter.import(appContext, uri, prefs, screenPixels, onConverting = { percent ->
+                runOnUiThread { if (!isDestroyed) showProgress(getString(R.string.converting, percent)) }
             })
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
@@ -306,8 +307,7 @@ class MainActivity : Activity() {
         }
         if (current != null) {
             lines.add(summaryText(current))
-            val screen = windowManager.maximumWindowMetrics.bounds
-            val warnings = ClipRules.warnings(current.info, screen.width().toLong() * screen.height())
+            val warnings = ClipRules.warnings(current.info, screenPixels())
             for (warning in warnings) {
                 lines.add(
                     getString(
@@ -319,15 +319,15 @@ class MainActivity : Activity() {
                     )
                 )
             }
-            if (warnings.isNotEmpty()) lines.add(getString(R.string.warn_fix))
+            if (warnings.isNotEmpty() && current.info.convertFailed) lines.add(getString(R.string.convert_failed))
         }
         statusText.text = lines.joinToString("\n\n")
         statusText.visibility = if (lines.isEmpty()) View.GONE else View.VISIBLE
         statusText.scrollTo(0, 0)
     }
 
-    private fun showProgress(text: Int) {
-        statusText.setText(text)
+    private fun showProgress(text: String) {
+        statusText.text = text
         statusText.visibility = View.VISIBLE
         statusText.scrollTo(0, 0)
     }
@@ -348,9 +348,31 @@ class MainActivity : Activity() {
             String.format(Locale.getDefault(), "%.1f", info.durationMs / 1000.0)
         )
         val lines = mutableListOf(summary)
+        info.source?.let { lines.add(getString(R.string.clip_converted, sourceText(it))) }
         if (info.leftOutFrames > 0) lines.add(getString(R.string.clip_left_out, info.leftOutFrames))
         if (clip.repeats > 1) lines.add(getString(R.string.clip_repeats, clip.repeats))
         return lines.joinToString("\n")
+    }
+
+    /** What the chosen file was like, for a clip that is stored converted. */
+    private fun sourceText(source: ClipSource): String {
+        val parts = mutableListOf(
+            getString(
+                R.string.source_summary,
+                source.width,
+                source.height,
+                String.format(Locale.getDefault(), "%.0f", source.framesPerSecond)
+            )
+        )
+        if (source.tenBit) parts.add(getString(R.string.source_ten_bit))
+        if (source.turned) parts.add(getString(R.string.source_turned))
+        return parts.joinToString(", ")
+    }
+
+    /** How many pixels the whole screen has. */
+    private fun screenPixels(): Long {
+        val screen = windowManager.maximumWindowMetrics.bounds
+        return screen.width().toLong() * screen.height()
     }
 
     private fun refusalText(reason: ClipImporter.Reason): String = when (reason) {

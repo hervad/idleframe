@@ -20,9 +20,10 @@ import java.nio.ByteBuffer
  * Of a video, only the video track is copied, without re-encoding, into the
  * app's own storage. That leaves the audio behind (a muted track would still be
  * decoded), and the wallpaper no longer depends on the original file or on a
- * permission to read it. A video that is stored turned is first stored upright
- * by [ClipRotator], the one case in which a video is re-encoded. A GIF is
- * converted to video by [GifConverter] and stored the same way. One still picture
+ * permission to read it. A video that is stored turned, or is heavier than the
+ * wallpaper needs, is first converted by [ClipConverter], the one case in which
+ * a video is re-encoded. A GIF is converted to video by [GifConverter] and
+ * stored the same way. One still picture
  * of the clip is kept beside it: the wallpaper tells Android the clip's colours
  * from it, and the settings screen shows it.
  *
@@ -38,13 +39,13 @@ internal object ClipImporter {
         class Refused(val reason: Reason) : Result()
     }
 
-    /** [ROTATED]: the video is stored turned and could not be stored upright. */
+    /** [ROTATED]: the video is stored turned and could not be converted to stand upright. */
     enum class Reason { GIF_UNUSABLE, NO_VIDEO, ROTATED, TOO_LARGE, FAILED }
 
     private const val TAG = "ClipImporter"
     private const val CLIP_FILE = "clip.mp4"
     private const val TEMP_FILE = "clip.importing"
-    private const val UPRIGHT_FILE = "clip.turning"
+    private const val CONVERTED_FILE = "clip.converting"
     private const val PICTURE_FILE = "clip-picture.png"
     private const val PICTURE_TEMP_FILE = "clip-picture.importing"
     private const val PICTURE_SIZE = 480
@@ -60,6 +61,14 @@ internal object ClipImporter {
     private const val PREF_REPEATS = "clip_repeats"
     private const val PREF_LONGEST_FRAME_MS = "clip_longest_frame_ms"
     private const val PREF_LEFT_OUT_FRAMES = "clip_left_out_frames"
+    private const val PREF_CONVERT_FAILED = "clip_convert_failed"
+
+    /** What the file was like before it was converted; the width is 0 if it was not. */
+    private const val PREF_SOURCE_WIDTH = "clip_source_width"
+    private const val PREF_SOURCE_HEIGHT = "clip_source_height"
+    private const val PREF_SOURCE_FPS = "clip_source_fps"
+    private const val PREF_SOURCE_TEN_BIT = "clip_source_ten_bit"
+    private const val PREF_SOURCE_TURNED = "clip_source_turned"
 
     /** Side of the small picture in which a frame is looked at for being black. */
     private const val LOOK_SIZE = 64
@@ -90,7 +99,15 @@ internal object ClipImporter {
             framesPerSecond = prefs.getFloat(PREF_FPS, 0f).toDouble(),
             tenBit = prefs.getBoolean(PREF_TEN_BIT, false),
             longestFrameMs = longestFrameMs(prefs),
-            leftOutFrames = prefs.getInt(PREF_LEFT_OUT_FRAMES, 0)
+            leftOutFrames = prefs.getInt(PREF_LEFT_OUT_FRAMES, 0),
+            source = if (prefs.getInt(PREF_SOURCE_WIDTH, 0) <= 0) null else ClipSource(
+                width = prefs.getInt(PREF_SOURCE_WIDTH, 0),
+                height = prefs.getInt(PREF_SOURCE_HEIGHT, 0),
+                framesPerSecond = prefs.getFloat(PREF_SOURCE_FPS, 0f).toDouble(),
+                tenBit = prefs.getBoolean(PREF_SOURCE_TEN_BIT, false),
+                turned = prefs.getBoolean(PREF_SOURCE_TURNED, false)
+            ),
+            convertFailed = prefs.getBoolean(PREF_CONVERT_FAILED, false)
         )
         return Result.Imported(info, prefs.getInt(PREF_REPEATS, 1))
     }
@@ -102,17 +119,21 @@ internal object ClipImporter {
      * Imports the file behind [uri]. One import runs at a time. On any refusal
      * or failure the clip that was in place before stays untouched.
      *
-     * @param onTurning called, on the calling thread, when the video turns out to be
-     *   stored turned and is about to be stored upright, which takes a while
+     * @param screenPixels how many pixels the screen has: a video with more is made smaller
+     * @param onConverting called, on the calling thread, when the video turns out to
+     *   need converting, which takes a while, and then now and then with how many
+     *   percent of that are done
      */
     @Synchronized
-    fun import(context: Context, uri: Uri, prefs: SharedPreferences, onTurning: () -> Unit = {}): Result {
+    fun import(
+        context: Context, uri: Uri, prefs: SharedPreferences, screenPixels: Long, onConverting: (Int) -> Unit = {}
+    ): Result {
         val temp = File(context.filesDir, TEMP_FILE)
         // Decided by the file's first bytes, not by its name or declared type.
         return if (GifFiles.looksLikeGif(context.contentResolver, uri)) {
             importGif(context, uri, prefs, temp)
         } else {
-            importVideo(context, uri, prefs, temp, onTurning)
+            importVideo(context, uri, prefs, temp, screenPixels, onConverting)
         }
     }
 
@@ -149,6 +170,12 @@ internal object ClipImporter {
             .putInt(PREF_REPEATS, repeats)
             .putLong(PREF_LONGEST_FRAME_MS, info.longestFrameMs)
             .putInt(PREF_LEFT_OUT_FRAMES, info.leftOutFrames)
+            .putBoolean(PREF_CONVERT_FAILED, info.convertFailed)
+            .putInt(PREF_SOURCE_WIDTH, info.source?.width ?: 0)
+            .putInt(PREF_SOURCE_HEIGHT, info.source?.height ?: 0)
+            .putFloat(PREF_SOURCE_FPS, info.source?.framesPerSecond?.toFloat() ?: 0f)
+            .putBoolean(PREF_SOURCE_TEN_BIT, info.source?.tenBit ?: false)
+            .putBoolean(PREF_SOURCE_TURNED, info.source?.turned ?: false)
             .commit()
         return Result.Imported(info, repeats)
     }
@@ -184,26 +211,26 @@ internal object ClipImporter {
     }
 
     /**
-     * Copies the video track of [uri], or of [upright] if that is given: the same
-     * video stored upright by [ClipRotator], which this function makes when needed.
+     * Copies the video track of [uri], or of [converted] if that is given: the same
+     * video as converted by [ClipConverter], which this function has made when needed.
+     *
+     * @param source what the chosen file was like, when [converted] is given
+     * @param convertFailed true if the file needs converting, that failed, and it is now stored as it is
      */
     private fun importVideo(
-        context: Context, uri: Uri, prefs: SharedPreferences, temp: File, onTurning: () -> Unit, upright: File? = null
+        context: Context, uri: Uri, prefs: SharedPreferences, temp: File, screenPixels: Long, onConverting: (Int) -> Unit,
+        converted: File? = null, source: ClipSource? = null, convertFailed: Boolean = false
     ): Result {
         val extractor = MediaExtractor()
         var muxer: MediaMuxer? = null
         var muxerStarted = false
         try {
-            if (upright != null) extractor.setDataSource(upright.path) else extractor.setDataSource(context, uri, null)
+            if (converted != null) extractor.setDataSource(converted.path) else extractor.setDataSource(context, uri, null)
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true
             } ?: return Result.Refused(Reason.NO_VIDEO)
             val format = extractor.getTrackFormat(track)
-            if (ClipRules.isRotated(format.intOr(MediaFormat.KEY_ROTATION, 0))) {
-                // Turning works on 8-bit video only, and is done once.
-                if (upright != null || isTenBit(format)) return Result.Refused(Reason.ROTATED)
-                return importTurned(context, uri, prefs, temp, onTurning)
-            }
+            val rotation = format.intOr(MediaFormat.KEY_ROTATION, 0)
             extractor.selectTrack(track)
 
             val declaredMs = (if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) else 0L) / 1000
@@ -222,9 +249,32 @@ internal object ClipImporter {
             if (samples == 0) return Result.Refused(Reason.NO_VIDEO)
             fileTimesUs = fileTimesUs.copyOf(samples)
 
+            // A video that is stored turned or is heavier than the wallpaper needs is converted
+            // first, once, and the converted file is then stored by this same function.
+            val width = format.intOr(MediaFormat.KEY_WIDTH, 0)
+            val height = format.intOr(MediaFormat.KEY_HEIGHT, 0)
+            if (converted == null && !convertFailed) {
+                val wholeUs = passLengthUs(fileTimesUs, declaredMs)
+                val framesPerSecond = if (wholeUs > 0) samples * 1_000_000.0 / wholeUs else 0.0
+                val plan = ClipRules.conversion(width, height, rotation, framesPerSecond, isTenBit(format), screenPixels)
+                if (plan != null) {
+                    val sideways = plan.degrees == 90 || plan.degrees == 270
+                    val chosen = ClipSource(
+                        width = if (sideways) height else width,
+                        height = if (sideways) width else height,
+                        framesPerSecond = framesPerSecond,
+                        tenBit = isTenBit(format),
+                        turned = plan.degrees != 0
+                    )
+                    return importConverted(context, uri, prefs, temp, screenPixels, onConverting, plan, chosen)
+                }
+            }
+            // A picture that is still turned cannot be shown as it is.
+            if (ClipRules.isRotated(rotation)) return Result.Refused(Reason.ROTATED)
+
             // A black frame at the very end would blink at every restart: the copy stops before it.
             val frames = if (afterLastSync > MAX_FRAMES_TO_LOOK_THROUGH) samples
-            else samplesWithoutBlackEnd(context, uri, upright, fileTimesUs, declaredMs)
+            else samplesWithoutBlackEnd(context, uri, converted, fileTimesUs, declaredMs)
             val timesUs = fileTimesUs.copyOf(frames)
             // From the first frame's time to one frame after the last one's.
             val passUs = passLengthUs(timesUs, declaredMs)
@@ -270,13 +320,15 @@ internal object ClipImporter {
 
             val info = ClipInfo(
                 mime = format.getString(MediaFormat.KEY_MIME) ?: "",
-                width = format.intOr(MediaFormat.KEY_WIDTH, 0),
-                height = format.intOr(MediaFormat.KEY_HEIGHT, 0),
+                width = width,
+                height = height,
                 durationMs = passUs / 1000,
                 framesPerSecond = if (passUs > 0) frames * 1_000_000.0 / passUs else 0.0,
                 tenBit = isTenBit(format),
                 longestFrameMs = (ClipRules.longestFrameUs(timesUs, passUs) + 999) / 1000,
-                leftOutFrames = samples - frames
+                leftOutFrames = samples - frames,
+                source = source,
+                convertFailed = convertFailed
             )
 
             return store(context, prefs, temp, info, repeats)
@@ -313,14 +365,14 @@ internal object ClipImporter {
      * frames and the first one. Whatever goes wrong here, the clip is kept whole.
      */
     private fun samplesWithoutBlackEnd(
-        context: Context, uri: Uri, upright: File?, fileTimesUs: LongArray, declaredMs: Long
+        context: Context, uri: Uri, converted: File?, fileTimesUs: LongArray, declaredMs: Long
     ): Int {
         val all = fileTimesUs.size
         val shownUs = fileTimesUs.sortedArray()
         val endUs = shownUs[0] + passLengthUs(fileTimesUs, declaredMs)
         val retriever = MediaMetadataRetriever()
         try {
-            if (upright != null) retriever.setDataSource(upright.path) else retriever.setDataSource(context, uri)
+            if (converted != null) retriever.setDataSource(converted.path) else retriever.setDataSource(context, uri)
             val black = ClipRules.trailingBlack(shownUs, endUs) { index -> lookAt(retriever, shownUs[index]) }
             if (black == 0) return all
             return ClipRules.samplesToKeep(fileTimesUs, shownUs[all - black], endUs)
@@ -350,25 +402,35 @@ internal object ClipImporter {
         return ClipRules.look(pixels)
     }
 
-    /** Stores the video upright in a file of its own, imports that file and removes it. */
-    private fun importTurned(
-        context: Context, uri: Uri, prefs: SharedPreferences, temp: File, onTurning: () -> Unit
+    /**
+     * Converts the video into a file of its own, imports that file and removes it.
+     * If the video cannot be converted, it is stored as it is, unless it is stored
+     * turned: that one cannot be shown as it is, and is refused.
+     */
+    private fun importConverted(
+        context: Context, uri: Uri, prefs: SharedPreferences, temp: File, screenPixels: Long, onConverting: (Int) -> Unit,
+        plan: Conversion, chosen: ClipSource
     ): Result {
-        val upright = File(context.filesDir, UPRIGHT_FILE)
+        val converted = File(context.filesDir, CONVERTED_FILE)
         try {
-            onTurning()
-            try {
-                ClipRotator.turnUpright(context, uri, upright)
+            onConverting(0)
+            val done = try {
+                ClipConverter.convert(context, uri, converted, plan, onConverting)
+                true
             } catch (e: Exception) {
-                Log.w(TAG, "Turning failed: ${e.javaClass.simpleName}")
-                return Result.Refused(Reason.ROTATED)
+                Log.w(TAG, "Converting failed: ${e.javaClass.simpleName}")
+                false
             } catch (e: OutOfMemoryError) {
                 // A picture too large to hold in memory a few times over.
-                return Result.Refused(Reason.ROTATED)
+                false
             }
-            return importVideo(context, uri, prefs, temp, onTurning, upright)
+            if (done) {
+                return importVideo(context, uri, prefs, temp, screenPixels, onConverting, converted, chosen)
+            }
+            if (plan.degrees != 0) return Result.Refused(Reason.ROTATED)
+            return importVideo(context, uri, prefs, temp, screenPixels, onConverting, convertFailed = true)
         } finally {
-            upright.delete()
+            converted.delete()
         }
     }
 

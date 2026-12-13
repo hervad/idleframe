@@ -14,27 +14,35 @@ import android.util.Log
 import java.io.File
 
 /**
- * Stores a video upright that is stored turned, once, when the user chooses it.
+ * Stores a video in a form that suits the wallpaper, once, when the user chooses it:
+ * upright, 8-bit, no larger than the screen and with at most 30 frames per second.
+ * [ClipRules.conversion] says which of these a video needs.
  *
- * Phone cameras store a portrait recording as landscape pictures plus a flag
- * that says "turn this for showing". The wallpaper's direct output does not
+ * Upright: phone cameras store a portrait recording as landscape pictures plus a
+ * flag that says "turn this for showing". The wallpaper's direct output does not
  * turn the picture, it only stretches it to the upright shape, so such a clip
- * would look distorted. Here every frame is decoded, turned in memory by
- * [PlaneTurn] and encoded again as H.264 with the same timing. The result has
- * no flag and plays like any other clip. No OpenGL is involved.
+ * would look distorted. The others cost battery while the wallpaper plays, and
+ * phones can freeze on 10-bit video.
+ *
+ * Every frame that is kept is decoded, made smaller by [PlaneScale] and turned by
+ * [PlaneTurn] in memory, and encoded again as H.264 with its own time. The result
+ * plays like any other clip. No OpenGL is involved.
  *
  * This is the one place where a video is re-encoded, with a slight loss of
- * quality. Sound is left out. Only 8-bit video is handled.
+ * quality. Sound is left out.
  *
- * [turnUpright] blocks for as long as the work takes: call it off the main thread.
+ * [convert] blocks for as long as the work takes: call it off the main thread.
  */
-internal object ClipRotator {
+internal object ClipConverter {
 
-    private const val TAG = "ClipRotator"
+    private const val TAG = "ClipConverter"
     private const val OUT_MIME = MediaFormat.MIMETYPE_VIDEO_AVC
 
-    /** Turning a clip that takes longer than this is given up. */
+    /** Converting a clip that takes longer than this is given up. */
     private const val TIME_LIMIT_MS = 180_000L
+
+    /** How often the caller is told how far the work is. */
+    private const val PROGRESS_EVERY_MS = 2_000L
 
     /** How long to wait for a decoder or encoder at each step, in microseconds. */
     private const val STEP_TIMEOUT_US = 10_000L
@@ -43,22 +51,26 @@ internal object ClipRotator {
     private const val MAX_BIT_RATE = 16_000_000L
 
     /**
-     * Writes the video track of [uri], turned upright, to [out].
+     * Writes the video track of [uri], converted as [plan] says, to [out].
      *
      * The phone's default H.264 encoder is tried first, then Android's software
      * encoder, because hardware encoders differ in which sizes they take.
      *
-     * @throws Exception if the clip could not be turned: no decoder or encoder for it,
+     * @param onProgress called now and then, on the calling thread, with how many percent are done
+     * @throws Exception if the clip could not be converted: no decoder or encoder for it,
      *   a kind of picture this code does not handle, or the time limit passed
      */
-    fun turnUpright(context: Context, uri: Uri, out: File) {
+    fun convert(context: Context, uri: Uri, out: File, plan: Conversion, onProgress: (Int) -> Unit = {}) {
         val deadline = SystemClock.elapsedRealtime() + TIME_LIMIT_MS
         var firstFailure: Exception? = null
         for (encoderName in listOf(null, GifConverter.softwareEncoderName()).distinct()) {
             try {
                 out.delete()
-                turnWith(encoderName, context, uri, out, deadline)
+                convertWith(encoderName, context, uri, out, plan, deadline, onProgress)
                 return
+            } catch (e: UnsupportedOperationException) {
+                // The decoder's doing: another encoder changes nothing.
+                throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Encoder ${encoderName ?: "default"} failed: ${e.javaClass.simpleName}")
                 if (firstFailure == null) firstFailure = e
@@ -67,7 +79,10 @@ internal object ClipRotator {
         throw firstFailure ?: IllegalStateException("No H.264 encoder")
     }
 
-    private fun turnWith(encoderName: String?, context: Context, uri: Uri, out: File, deadline: Long) {
+    private fun convertWith(
+        encoderName: String?, context: Context, uri: Uri, out: File, plan: Conversion, deadline: Long,
+        onProgress: (Int) -> Unit
+    ) {
         val extractor = MediaExtractor()
         var decoder: MediaCodec? = null
         var encoder: MediaCodec? = null
@@ -80,11 +95,17 @@ internal object ClipRotator {
             } ?: throw IllegalStateException("no video track")
             val source = extractor.getTrackFormat(track)
             extractor.selectTrack(track)
-            val degrees = ((source.intOr(MediaFormat.KEY_ROTATION, 0) % 360) + 360) % 360
-            val frameRate = source.intOr(MediaFormat.KEY_FRAME_RATE, 30).coerceIn(1, 120)
+            val frameRate = (source.intOr(MediaFormat.KEY_FRAME_RATE, 30) / plan.keepEvery).coerceIn(1, 120)
+            val lengthUs = if (source.containsKey(MediaFormat.KEY_DURATION)) source.getLong(MediaFormat.KEY_DURATION) else 0L
+            var toldAt = SystemClock.elapsedRealtime()
 
             // Without an output surface the decoder hands out each frame as three planes.
             source.setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            // High-dynamic-range video is asked for in the ordinary range, which is what gets stored.
+            val transfer = source.intOr(MediaFormat.KEY_COLOR_TRANSFER, 0)
+            if (transfer == MediaFormat.COLOR_TRANSFER_ST2084 || transfer == MediaFormat.COLOR_TRANSFER_HLG) {
+                source.setInteger(MediaFormat.KEY_COLOR_TRANSFER_REQUEST, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+            }
             val theDecoder = MediaCodec.createDecoderByType(source.getString(MediaFormat.KEY_MIME) ?: "")
             decoder = theDecoder
             theDecoder.configure(source, null, null, 0)
@@ -102,7 +123,9 @@ internal object ClipRotator {
             val sample = MediaCodec.BufferInfo()
 
             // Set up from the first decoded frame, which tells the picture's real size.
-            var frame: TurnedFrame? = null
+            var frame: ConvertedFrame? = null
+            // Decoded frames so far, kept or not.
+            var decoded = 0
             // A decoded frame that waits for room in the encoder, and its time.
             var waiting = -1
             var waitingUs = 0L
@@ -138,19 +161,28 @@ internal object ClipRotator {
                     val index = theDecoder.dequeueOutputBuffer(sample, STEP_TIMEOUT_US)
                     if (index >= 0) {
                         if (sample.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) decoderDone = true
-                        if (sample.size > 0) {
+                        if (sample.size > 0 && decoded++ % plan.keepEvery == 0) {
                             waiting = index
                             waitingUs = sample.presentationTimeUs
                         } else {
+                            // Nothing in it, or a frame that is left out.
                             theDecoder.releaseOutputBuffer(index, false)
                         }
                     }
                 }
 
-                // Decoded frame, turned, to the encoder.
+                // Decoded frame, converted, to the encoder.
                 if (waiting >= 0) {
                     val image = theDecoder.getOutputImage(waiting) ?: throw IllegalStateException("no output image")
-                    val turned = frame ?: TurnedFrame(image, degrees, caps).also {
+                    if (frame == null) {
+                        // A decoder that could not bring high dynamic range into the ordinary range hands
+                        // out samples that mean something else in 8 bits: such a clip is not converted.
+                        val given = theDecoder.outputFormat.intOr(MediaFormat.KEY_COLOR_TRANSFER, 0)
+                        if (given == MediaFormat.COLOR_TRANSFER_ST2084 || given == MediaFormat.COLOR_TRANSFER_HLG) {
+                            throw UnsupportedOperationException("still high dynamic range")
+                        }
+                    }
+                    val converted = frame ?: ConvertedFrame(image, plan, caps).also {
                         frame = it
                         theEncoder.configure(
                             encoderFormat(it.width, it.height, frameRate, theDecoder.outputFormat),
@@ -161,13 +193,18 @@ internal object ClipRotator {
                     val index = theEncoder.dequeueInputBuffer(STEP_TIMEOUT_US)
                     if (index >= 0) {
                         val target = theEncoder.getInputImage(index) ?: throw IllegalStateException("no input image")
-                        turned.turn(image, target)
-                        theEncoder.queueInputBuffer(index, 0, turned.width * turned.height * 3 / 2, waitingUs, 0)
+                        converted.write(image, target)
+                        theEncoder.queueInputBuffer(index, 0, converted.width * converted.height * 3 / 2, waitingUs, 0)
                         theDecoder.releaseOutputBuffer(waiting, false)
                         waiting = -1
                         if (frames == 0) firstUs = waitingUs
                         lastUs = waitingUs
                         frames++
+                        val now = SystemClock.elapsedRealtime()
+                        if (lengthUs > 0 && now - toldAt >= PROGRESS_EVERY_MS) {
+                            toldAt = now
+                            onProgress((lastUs * 100 / lengthUs).toInt().coerceIn(0, 99))
+                        }
                     }
                 } else if (decoderDone && !encoderToldEnd) {
                     if (frame == null) throw IllegalStateException("no frames")
@@ -260,51 +297,85 @@ internal object ClipRotator {
     }
 
     /**
-     * The sizes and the working memory for turning the frames of one clip.
+     * The sizes and the working memory for converting the frames of one clip.
      *
-     * @param first the first decoded frame; every later frame must have its size
-     * @param degrees how far to turn clockwise: 90, 180 or 270
+     * @param first the first decoded frame; every later frame must have its size and kind
      */
-    private class TurnedFrame(first: Image, private val degrees: Int, caps: MediaCodecInfo.VideoCapabilities) {
+    private class ConvertedFrame(first: Image, plan: Conversion, caps: MediaCodecInfo.VideoCapabilities) {
+        private val degrees = plan.degrees
         private val sideways = degrees == 90 || degrees == 270
+        private val format = first.format
 
-        // The part of the decoded picture that is used: its visible part, cut at the right and
-        // bottom edge by the few pixels that the encoder's size steps do not take.
+        // A 10-bit picture has two bytes for every sample, the more significant one second:
+        // that one is the sample in 8 bits.
+        private val byteInSample = when (format) {
+            ImageFormat.YUV_420_888 -> 0
+            ImageFormat.YCBCR_P010 -> 1
+            else -> throw IllegalArgumentException("not 4:2:0 in 8 or 10 bits")
+        }
+
+        // The visible part of the decoded picture.
         private val cropLeft = first.cropRect.left
         private val cropTop = first.cropRect.top
         private val cropWidth = first.cropRect.width()
         private val cropHeight = first.cropRect.height()
-        private val sourceWidth: Int
-        private val sourceHeight: Int
 
-        /** Size of the turned picture. */
+        /** True if the picture is made smaller, not only gathered or turned. */
+        private val shrinks: Boolean
+
+        // The part of the decoded picture that is used, and its size before turning.
+        private val usedWidth: Int
+        private val usedHeight: Int
+        private val smallWidth: Int
+        private val smallHeight: Int
+
+        /** Size of the stored picture. */
         val width: Int
         val height: Int
 
-        private val planes: Array<ByteArray>
+        // For brightness, and for the two colour planes at half the width and height.
+        private val across: Array<PlaneScale.Spans>
+        private val down: Array<PlaneScale.Spans>
+        private val work: ByteArray
+
+        private val planes = Array(3) { ByteArray(0) }
+        private val small: Array<ByteArray>
         private val turned: Array<ByteArray>
 
         init {
-            require(degrees == 90 || degrees == 180 || degrees == 270) { "not a quarter turn" }
-            require(first.format == ImageFormat.YUV_420_888) { "not 8-bit 4:2:0" }
+            require(degrees == 0 || degrees == 90 || degrees == 180 || degrees == 270) { "not a quarter turn" }
             val widthStep = maxOf(2, caps.widthAlignment)
             val heightStep = maxOf(2, caps.heightAlignment)
-            sourceWidth = cropWidth / (if (sideways) heightStep else widthStep) * (if (sideways) heightStep else widthStep)
-            sourceHeight = cropHeight / (if (sideways) widthStep else heightStep) * (if (sideways) widthStep else heightStep)
-            width = if (sideways) sourceHeight else sourceWidth
-            height = if (sideways) sourceWidth else sourceHeight
-            require(width > 0 && height > 0 && caps.isSizeSupported(width, height)) { "size not supported" }
-            planes = Array(3) { ByteArray(0) }
-            turned = arrayOf(
+            val uprightWidth = if (sideways) cropHeight else cropWidth
+            val uprightHeight = if (sideways) cropWidth else cropHeight
+            val size = ClipRules.fitSize(uprightWidth, uprightHeight, plan.maxPixels, widthStep, heightStep)
+            width = size.first
+            height = size.second
+            require(caps.isSizeSupported(width, height)) { "size not supported" }
+            smallWidth = if (sideways) height else width
+            smallHeight = if (sideways) width else height
+            shrinks = uprightWidth.toLong() * uprightHeight > plan.maxPixels
+            // Made smaller, the whole visible picture is used. Otherwise the few pixels that the
+            // encoder's size steps do not take are cut off at the right and bottom edge.
+            usedWidth = if (shrinks) cropWidth / 2 * 2 else smallWidth
+            usedHeight = if (shrinks) cropHeight / 2 * 2 else smallHeight
+            require(smallWidth <= usedWidth && smallHeight <= usedHeight) { "sizes do not fit" }
+            across = Array(2) { PlaneScale.Spans(usedWidth shr it, smallWidth shr it) }
+            down = Array(2) { PlaneScale.Spans(usedHeight shr it, smallHeight shr it) }
+            work = ByteArray(if (shrinks) usedHeight * smallWidth else 0)
+            small = arrayOf(
+                ByteArray(width * height), ByteArray(width / 2 * (height / 2)), ByteArray(width / 2 * (height / 2))
+            )
+            turned = if (degrees == 0) small else arrayOf(
                 ByteArray(width * height), ByteArray(width / 2 * (height / 2)), ByteArray(width / 2 * (height / 2))
             )
         }
 
-        /** Writes [image], turned, into the encoder's [target]. */
-        fun turn(image: Image, target: Image) {
+        /** Writes [image], converted, into the encoder's [target]. */
+        fun write(image: Image, target: Image) {
             val crop = image.cropRect
             check(
-                image.format == ImageFormat.YUV_420_888 && crop.left == cropLeft && crop.top == cropTop &&
+                image.format == format && crop.left == cropLeft && crop.top == cropTop &&
                     crop.width() == cropWidth && crop.height() == cropHeight
             ) { "the picture changed size" }
             check(target.width == width && target.height == height) { "encoder picture has another size" }
@@ -316,17 +387,30 @@ internal object ClipRotator {
                 val length = buffer.remaining()
                 if (planes[p].size < length) planes[p] = ByteArray(length)
                 buffer.get(planes[p], 0, length)
-                PlaneTurn.turn(
-                    planes[p],
-                    (cropTop shr shift) * plane.rowStride + (cropLeft shr shift) * plane.pixelStride,
-                    plane.rowStride, plane.pixelStride,
-                    sourceWidth shr shift, sourceHeight shr shift, degrees, turned[p]
-                )
-                write(target.planes[p], turned[p], width shr shift, height shr shift)
+                val offset =
+                    (cropTop shr shift) * plane.rowStride + (cropLeft shr shift) * plane.pixelStride + byteInSample
+                if (shrinks || degrees == 0) {
+                    PlaneScale.scale(
+                        planes[p], offset, plane.rowStride, plane.pixelStride, across[shift], down[shift], work, small[p]
+                    )
+                    if (degrees != 0) {
+                        PlaneTurn.turn(
+                            small[p], 0, smallWidth shr shift, 1,
+                            smallWidth shr shift, smallHeight shr shift, degrees, turned[p]
+                        )
+                    }
+                } else {
+                    // Only turned: straight from the decoder's plane.
+                    PlaneTurn.turn(
+                        planes[p], offset, plane.rowStride, plane.pixelStride,
+                        smallWidth shr shift, smallHeight shr shift, degrees, turned[p]
+                    )
+                }
+                put(target.planes[p], turned[p], width shr shift, height shr shift)
             }
         }
 
-        private fun write(plane: Image.Plane, samples: ByteArray, width: Int, height: Int) {
+        private fun put(plane: Image.Plane, samples: ByteArray, width: Int, height: Int) {
             val buffer = plane.buffer
             val start = buffer.position()
             if (plane.pixelStride == 1) {

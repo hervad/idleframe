@@ -20,6 +20,71 @@ class ClipRulesTest {
     }
 
     @Test
+    fun aVideoThatSuitsTheWallpaperIsNotConverted() {
+        assertEquals(null, ClipRules.conversion(1080, 1920, 0, 30.0, false, screen))
+        assertEquals(null, ClipRules.conversion(1920, 1080, 360, 29.97, false, screen))
+        assertEquals(null, ClipRules.conversion(1080, 2424, 0, 24.0, false, screen))
+        // Between 30 and 45 frames per second half of the frames would be too few.
+        assertEquals(null, ClipRules.conversion(1080, 1920, 0, 40.0, false, screen))
+    }
+
+    @Test
+    fun eachReasonAloneAsksForAConversion() {
+        val turned = ClipRules.conversion(1920, 1080, 90, 30.0, false, screen)!!
+        assertEquals(90, turned.degrees)
+        assertEquals(1, turned.keepEvery)
+        assertEquals(270, ClipRules.conversion(1920, 1080, -90, 30.0, false, screen)!!.degrees)
+
+        val fast = ClipRules.conversion(1080, 1920, 0, 60.0, false, screen)!!
+        assertEquals(0, fast.degrees)
+        assertEquals(2, fast.keepEvery)
+
+        val large = ClipRules.conversion(2160, 3840, 0, 30.0, false, screen)!!
+        assertEquals(1, large.keepEvery)
+        assertEquals(screen, large.maxPixels)
+
+        val tenBit = ClipRules.conversion(1080, 1920, 0, 30.0, true, screen)!!
+        assertEquals(0, tenBit.degrees)
+        assertEquals(1, tenBit.keepEvery)
+    }
+
+    @Test
+    fun framesAreLeftOutSoThatAtMostThirtyASecondStay() {
+        assertEquals(1, ClipRules.keepEvery(24.0))
+        assertEquals(1, ClipRules.keepEvery(30.0))
+        assertEquals(1, ClipRules.keepEvery(44.9))
+        assertEquals(2, ClipRules.keepEvery(48.0))
+        assertEquals(2, ClipRules.keepEvery(50.0))
+        assertEquals(2, ClipRules.keepEvery(59.94))
+        assertEquals(2, ClipRules.keepEvery(60.0))
+        assertEquals(3, ClipRules.keepEvery(90.0))
+        assertEquals(4, ClipRules.keepEvery(120.0))
+        assertEquals(8, ClipRules.keepEvery(240.0))
+        for (fps in listOf(45.0, 48.0, 50.0, 59.94, 60.0, 61.0, 75.0, 90.0, 100.0, 120.0, 240.0)) {
+            val left = fps / ClipRules.keepEvery(fps)
+            assertTrue("$fps leaves $left", left <= 30.5 && left >= 15.0)
+        }
+    }
+
+    @Test
+    fun aPictureIsStoredNoLargerThanTheScreenInItsOwnShape() {
+        // Small enough: its own size, rounded down to the encoder's steps.
+        assertEquals(Pair(1080, 1920), ClipRules.fitSize(1080, 1920, screen, 2, 2))
+        assertEquals(Pair(1072, 1920), ClipRules.fitSize(1080, 1920, screen, 16, 16))
+        assertEquals(Pair(332, 250), ClipRules.fitSize(333, 251, screen, 2, 2))
+        // Too large: as many pixels as the screen at most, in the same shape.
+        for ((w, h) in listOf(Pair(2160, 3840), Pair(3840, 2160), Pair(1440, 2560), Pair(4000, 3000), Pair(1081, 2425))) {
+            val (fw, fh) = ClipRules.fitSize(w, h, screen, 2, 2)
+            assertTrue("$w x $h fits", fw.toLong() * fh <= screen)
+            assertTrue("$w x $h is not made smaller than needed", fw.toLong() * fh > screen * 97 / 100)
+            assertTrue("$w x $h keeps its shape", Math.abs(fw.toDouble() / fh - w.toDouble() / h) < 0.002)
+            assertEquals(0, fw % 2)
+            assertEquals(0, fh % 2)
+        }
+        assertEquals(Pair(1212, 2156), ClipRules.fitSize(2160, 3840, screen, 2, 2))
+    }
+
+    @Test
     fun shortClipsAreRepeatedToAtLeastTenSeconds() {
         assertEquals(10, ClipRules.repeats(1_000))
         assertEquals(4, ClipRules.repeats(3_000))   // 12 seconds

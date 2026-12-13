@@ -12,7 +12,32 @@ internal data class ClipInfo(
     /** How long the clip's longest-standing frame stays up; 0 if unknown. Read by [StallRule]. */
     val longestFrameMs: Long = 0,
     /** How many frames at the end were left out because the clip ended on a black frame. */
-    val leftOutFrames: Int = 0
+    val leftOutFrames: Int = 0,
+    /** What the chosen file was like, if what is stored is a converted copy of it; null if it is the file's own video. */
+    val source: ClipSource? = null,
+    /** True if the file should have been converted, could not be, and is stored as it is. */
+    val convertFailed: Boolean = false
+)
+
+/** What a chosen file was like before import converted it. */
+internal data class ClipSource(
+    /** Size of the picture as it is shown, that is, after turning it upright. */
+    val width: Int,
+    val height: Int,
+    val framesPerSecond: Double,
+    val tenBit: Boolean,
+    /** True if the file stores the picture turned, with a flag that says so. */
+    val turned: Boolean
+)
+
+/** What import does to a video that is stored turned or is heavier than the wallpaper needs. */
+internal class Conversion(
+    /** How far the picture is turned clockwise to stand upright: 0, 90, 180 or 270 degrees. */
+    val degrees: Int,
+    /** Of every so many frames one is kept; 1 keeps them all. */
+    val keepEvery: Int,
+    /** The stored picture has at most this many pixels. */
+    val maxPixels: Long
 )
 
 /** What import looks at in a frame to tell a black one from a picture. */
@@ -72,6 +97,53 @@ internal object ClipRules {
 
     /** A little above 30, so that 30000/1001 and rounding do not count as "more than 30". */
     private const val FPS_LIMIT = 30.5
+
+    /** From this many frames per second on, frames are left out when a video is converted. */
+    private const val THIN_FROM_FPS = 45.0
+
+    /**
+     * What to do to a video before it is stored, or null if it can be stored as it is.
+     *
+     * A video is converted when it is stored turned (direct output would show it
+     * distorted), when it is 10-bit (phones can freeze on it), when it has more
+     * pixels than the screen, or when it has 45 frames per second or more. One
+     * conversion does all that applies: it turns the picture upright, makes it
+     * small enough, keeps one frame in two (or three, or more) and writes 8-bit
+     * video. Between 30 and 45 frames per second nothing is left out: half of
+     * them would be too few.
+     *
+     * @param width the picture's stored width, before turning
+     * @param height its stored height
+     */
+    fun conversion(
+        width: Int, height: Int, rotationDegrees: Int, framesPerSecond: Double, tenBit: Boolean, screenPixels: Long
+    ): Conversion? {
+        val degrees = ((rotationDegrees % 360) + 360) % 360
+        val every = keepEvery(framesPerSecond)
+        val tooLarge = width.toLong() * height > screenPixels
+        if (degrees == 0 && every == 1 && !tooLarge && !tenBit) return null
+        return Conversion(degrees, every, screenPixels)
+    }
+
+    /** One frame in this many is kept, so that at most 30 a second are left. */
+    fun keepEvery(framesPerSecond: Double): Int =
+        if (framesPerSecond < THIN_FROM_FPS) 1 else Math.ceil(framesPerSecond / FPS_LIMIT).toInt()
+
+    /**
+     * The size at which a picture of [width] by [height] is stored: its own if it has
+     * at most [maxPixels], otherwise the largest of the same shape that has. Either
+     * way rounded down to the encoder's size steps.
+     *
+     * @return width and height
+     */
+    fun fitSize(width: Int, height: Int, maxPixels: Long, widthStep: Int, heightStep: Int): Pair<Int, Int> {
+        val pixels = width.toLong() * height
+        val shrink = if (pixels > maxPixels) Math.sqrt(maxPixels.toDouble() / pixels) else 1.0
+        return Pair(
+            maxOf(widthStep, (width * shrink).toInt() / widthStep * widthStep),
+            maxOf(heightStep, (height * shrink).toInt() / heightStep * heightStep)
+        )
+    }
 
     /**
      * True if the clip is stored sideways or upside down with a rotation flag.
