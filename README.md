@@ -65,6 +65,9 @@ three 90-second runs each, radios not counted:
 - Playing costs about 160 mW more than the same picture standing still. This phone's battery holds roughly
   19,000 mWh, so that is a little under one percent of the battery per hour of looking at the home screen.
 - While the wallpaper is hidden, or the screen is off, the app uses no processor time.
+- The memory figure is for a process that has only run the wallpaper. Once the app's screen has been
+  opened it holds about 37 MB, and after a file was chosen 46 to 50 MB, until Android starts the process
+  anew ([AUDIT.md](AUDIT.md), A18).
 - These are numbers for one phone and one video. A larger, faster or 10-bit video would cost more; the app
   converts those when you choose them.
 
