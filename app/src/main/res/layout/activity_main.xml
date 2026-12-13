@@ -49,23 +49,38 @@
         android:textColor="@color/text_secondary"
         android:textSize="12sp" />
 
-    <ImageView
-        android:id="@+id/clipPicture"
-        android:layout_width="wrap_content"
-        android:layout_height="220dp"
-        android:layout_gravity="center_horizontal"
+    <!-- The chosen clip, as large as the screen leaves room for: its still picture, and
+         over it, in the same place, the clip playing. -->
+    <FrameLayout
+        android:id="@+id/previewFrame"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
         android:layout_marginTop="14dp"
-        android:adjustViewBounds="true"
-        android:contentDescription="@string/clip_picture"
-        android:scaleType="fitCenter"
-        android:visibility="gone" />
+        android:layout_weight="1">
+
+        <ImageView
+            android:id="@+id/clipPicture"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="@string/clip_picture"
+            android:scaleType="fitCenter"
+            android:visibility="gone" />
+
+        <TextureView
+            android:id="@+id/clipPreview"
+            android:layout_width="1dp"
+            android:layout_height="1dp"
+            android:layout_gravity="center"
+            android:importantForAccessibility="no"
+            android:visibility="gone" />
+
+    </FrameLayout>
 
     <TextView
         android:id="@+id/statusText"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
+        android:layout_height="wrap_content"
         android:layout_marginTop="10dp"
-        android:layout_weight="1"
         android:gravity="center"
         android:text="@string/no_video_selected"
         android:textColor="@color/text_secondary"

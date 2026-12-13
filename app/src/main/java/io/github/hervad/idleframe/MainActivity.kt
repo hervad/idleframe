@@ -9,8 +9,13 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
+import android.graphics.SurfaceTexture
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
@@ -36,6 +41,13 @@ class MainActivity : Activity() {
     private lateinit var prefs: SharedPreferences
     private lateinit var statusText: TextView
     private lateinit var clipPicture: ImageView
+    private lateinit var previewFrame: View
+    private lateinit var clipPreview: TextureView
+
+    /** Plays the stored clip in this screen while the screen is in front. */
+    private var previewPlayer: MediaPlayer? = null
+    private var previewSurface: Surface? = null
+    private var inFront = false
     private lateinit var wallpaperStateText: TextView
     private lateinit var pickButton: Button
     private lateinit var setWallpaperButton: Button
@@ -49,6 +61,26 @@ class MainActivity : Activity() {
         findViewById<TextView>(R.id.versionText).text = getString(R.string.version_format, appVersionName())
         statusText = findViewById(R.id.statusText)
         clipPicture = findViewById(R.id.clipPicture)
+        previewFrame = findViewById(R.id.previewFrame)
+        clipPreview = findViewById(R.id.clipPreview)
+        clipPreview.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+            override fun onSurfaceTextureAvailable(texture: SurfaceTexture, width: Int, height: Int) {
+                previewSurface = Surface(texture)
+                startPreview()
+            }
+
+            override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) = Unit
+
+            override fun onSurfaceTextureDestroyed(texture: SurfaceTexture): Boolean {
+                stopPreview()
+                previewSurface?.release()
+                previewSurface = null
+                return true
+            }
+
+            override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
+        }
+        previewFrame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitPreview() }
         wallpaperStateText = findViewById(R.id.wallpaperStateText)
         pickButton = findViewById(R.id.pickButton)
         setWallpaperButton = findViewById(R.id.setWallpaperButton)
@@ -68,8 +100,70 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
         // Also the way back from the system's wallpaper picker, which reports nothing itself.
         showWallpaperState()
+        startPreview()
+    }
+
+    override fun onPause() {
+        // The decoder is given back at once: Android's wallpaper picker, which opens over
+        // this screen, plays the clip itself.
+        inFront = false
+        stopPreview()
+        super.onPause()
+    }
+
+    /**
+     * Plays the stored clip in this screen, looping, while the screen is in front
+     * and there is a place to draw. The wallpaper itself is hidden behind this
+     * screen then and paused. Until the first frame arrives, and if the clip
+     * cannot be played here, the still picture underneath stays in view.
+     */
+    private fun startPreview() {
+        stopPreview()
+        val surface = previewSurface ?: return
+        val file = ClipImporter.clipFile(this)
+        if (!inFront || !file.exists()) return
+        val player = MediaPlayer()
+        try {
+            player.setDataSource(file.path)
+            player.setSurface(surface)
+            player.isLooping = true
+            player.setOnPreparedListener { if (previewPlayer === it) it.start() }
+            player.setOnErrorListener { failed, _, _ ->
+                if (previewPlayer === failed) stopPreview()
+                true
+            }
+            previewPlayer = player
+            player.prepareAsync()
+        } catch (e: Exception) {
+            Log.w(TAG, "The clip does not play in the settings screen: ${e.javaClass.simpleName}")
+            previewPlayer = null
+            player.release()
+        }
+    }
+
+    private fun stopPreview() {
+        previewPlayer?.release()
+        previewPlayer = null
+    }
+
+    /** Gives the playing clip the place of its still picture: as large as fits, in the clip's shape. */
+    private fun fitPreview() {
+        val info = ClipImporter.currentClip(this, prefs)?.info
+        val roomWidth = previewFrame.width
+        val roomHeight = previewFrame.height
+        if (info == null || info.width <= 0 || info.height <= 0 || roomWidth <= 0 || roomHeight <= 0) return
+        val scale = minOf(roomWidth.toFloat() / info.width, roomHeight.toFloat() / info.height)
+        val width = maxOf(1, (info.width * scale).toInt())
+        val height = maxOf(1, (info.height * scale).toInt())
+        val params = clipPreview.layoutParams
+        if (params.width != width || params.height != height) {
+            params.width = width
+            params.height = height
+            clipPreview.layoutParams = params
+        }
     }
 
     /**
@@ -186,6 +280,10 @@ class MainActivity : Activity() {
         val picture = if (current != null) BitmapFactory.decodeFile(ClipImporter.pictureFile(this).path) else null
         clipPicture.setImageBitmap(picture)
         clipPicture.visibility = if (picture != null) View.VISIBLE else View.GONE
+        clipPreview.visibility = if (current != null) View.VISIBLE else View.GONE
+        fitPreview()
+        // A new clip has taken the stored file's place: play that one.
+        startPreview()
         val lines = ArrayList<String>()
         if (note != null) {
             lines.add(note)
@@ -257,6 +355,7 @@ class MainActivity : Activity() {
     }
 
     private companion object {
+        const val TAG = "MainActivity"
         const val REQUEST_PICK_VIDEO = 1
 
         /** The settings key under which earlier versions kept the original file's link. */
