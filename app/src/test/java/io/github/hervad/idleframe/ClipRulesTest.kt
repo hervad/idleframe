@@ -105,4 +105,138 @@ class ClipRulesTest {
             ClipRules.warnings(clip(width = 1080, height = 2425), screen)
         )
     }
+
+    private val black = 0xFF000000.toInt()
+    private val white = 0xFFFFFFFF.toInt()
+
+    private fun picture(pixels: Int, bright: Int, fill: Int = black, other: Int = white) =
+        IntArray(pixels) { if (it < bright) other else fill }
+
+    @Test
+    fun aPictureIsBlackIfAlmostAllOfItIs() {
+        assertTrue(ClipRules.isBlack(picture(1000, bright = 0)))
+        assertTrue("1 pixel in 100 may be bright", ClipRules.isBlack(picture(1000, bright = 10)))
+        assertFalse(ClipRules.isBlack(picture(1000, bright = 11)))
+        assertFalse(ClipRules.isBlack(picture(1000, bright = 1000)))
+        assertFalse("no picture", ClipRules.isBlack(IntArray(0)))
+    }
+
+    @Test
+    fun nearlyBlackAndTransparentPixelsCountAsBlack() {
+        val darkGrey = 0xFF181818.toInt()       // 24 of 255
+        val grey = 0xFF191919.toInt()           // 25 of 255
+        val transparentWhite = 0x00FFFFFF
+        assertTrue(ClipRules.isBlack(picture(1000, bright = 1000, other = darkGrey)))
+        assertFalse(ClipRules.isBlack(picture(1000, bright = 1000, other = grey)))
+        assertTrue(ClipRules.isBlack(picture(1000, bright = 1000, other = transparentWhite)))
+        // A pure colour is not black, however dark it looks as grey; a dark one is.
+        assertFalse(ClipRules.isBlack(picture(1000, bright = 1000, other = 0xFF0000FF.toInt())))
+        assertFalse(ClipRules.isBlack(picture(1000, bright = 1000, other = 0xFF00FF00.toInt())))
+        assertTrue(ClipRules.isBlack(picture(1000, bright = 1000, other = 0xFF000018.toInt())))
+    }
+
+    /** Thirty frames a second; [blackFrames] says which are black, null which cannot be read. */
+    private fun trailing(frames: Int, stepUs: Long = 33_333, blackFrames: Map<Int, Boolean?>): Int {
+        val times = LongArray(frames) { it * stepUs }
+        return ClipRules.trailingBlack(times, frames * stepUs) { index ->
+            if (blackFrames.containsKey(index)) blackFrames[index] else false
+        }
+    }
+
+    @Test
+    fun aShortBlackEndingAfterANormalPictureIsLeftOut() {
+        assertEquals(0, trailing(291, blackFrames = emptyMap()))
+        assertEquals(1, trailing(291, blackFrames = mapOf(290 to true)))
+        assertEquals(2, trailing(291, blackFrames = mapOf(290 to true, 289 to true)))
+        assertEquals(3, trailing(291, blackFrames = mapOf(290 to true, 289 to true, 288 to true)))
+    }
+
+    @Test
+    fun aLongerBlackEndingIsPartOfTheClip() {
+        assertEquals(0, trailing(291, blackFrames = mapOf(290 to true, 289 to true, 288 to true, 287 to true)))
+        // Two black frames of a slow clip stay up for longer than a blink.
+        assertEquals(0, trailing(20, stepUs = 125_000, blackFrames = mapOf(19 to true, 18 to true)))
+        assertEquals(1, trailing(20, stepUs = 125_000, blackFrames = mapOf(19 to true)))
+        // One black frame that stays up for a second is a pause.
+        assertEquals(0, trailing(6, stepUs = 1_000_000, blackFrames = mapOf(5 to true)))
+    }
+
+    @Test
+    fun aClipThatStartsBlackAsWellIsKeptWhole() {
+        assertEquals(0, trailing(291, blackFrames = mapOf(290 to true, 0 to true)))
+    }
+
+    @Test
+    fun aFrameThatCannotBeReadLeavesTheClipWhole() {
+        assertEquals(0, trailing(291, blackFrames = mapOf(290 to null)))
+        assertEquals(0, trailing(291, blackFrames = mapOf(290 to true, 289 to null)))
+        assertEquals(0, trailing(291, blackFrames = mapOf(290 to true, 0 to null)))
+    }
+
+    @Test
+    fun atLeastTwoFramesStay() {
+        assertEquals(0, trailing(2, blackFrames = mapOf(1 to true)))
+        assertEquals(1, trailing(3, blackFrames = mapOf(2 to true)))
+        assertEquals(0, trailing(3, blackFrames = mapOf(2 to true, 1 to true)))
+        assertEquals(0, trailing(0, blackFrames = emptyMap()))
+    }
+
+    private fun us(frame: Int) = frame * 100_000L / 3
+
+    @Test
+    fun withoutReorderedFramesOnlyTheBlackFrameIsLeftOut() {
+        val file = LongArray(150) { us(it) }
+        assertEquals(149, ClipRules.samplesToKeep(file, cutUs = us(149), endUs = us(150)))
+        assertEquals(148, ClipRules.samplesToKeep(file, cutUs = us(148), endUs = us(150)))
+    }
+
+    @Test
+    fun framesStoredAfterTheBlackOneGoAsWell() {
+        // The clip this was written for: 291 frames, the last one stored as the 276th,
+        // followed by the fifteen frames shown just before it.
+        val order = (0..274).toList() + listOf(290, 282, 278, 276, 275, 277, 280, 279, 281, 286, 284, 283, 285, 288, 287, 289)
+        val file = LongArray(order.size) { us(order[it]) }
+        assertEquals(291, file.size)
+        assertEquals(275, ClipRules.samplesToKeep(file, cutUs = us(290), endUs = us(291)))
+    }
+
+    @Test
+    fun aBlackFrameThatNothingFollowsCostsOneFrame() {
+        // The last frame shown is also the last one stored.
+        val order = (0..285).toList() + listOf(289, 287, 286, 288, 290)
+        val file = LongArray(order.size) { us(order[it]) }
+        assertEquals(290, ClipRules.samplesToKeep(file, cutUs = us(290), endUs = us(291)))
+    }
+
+    @Test
+    fun aCutThatWouldLeaveAHoleIsNotMade() {
+        // A frame stored after the black one is shown before a kept one.
+        val order = (0..280).toList() + listOf(285, 290, 283, 284, 282, 281, 286, 287, 288, 289)
+        val file = LongArray(order.size) { us(order[it]) }
+        assertEquals(291, ClipRules.samplesToKeep(file, cutUs = us(290), endUs = us(291)))
+    }
+
+    @Test
+    fun aCutThatCostsTooMuchIsNotMade() {
+        // More than a second: the black frame is stored 40 frames before the end.
+        val late = (0..250).toList() + listOf(290) + (251..289).toList()
+        assertEquals(291, ClipRules.samplesToKeep(LongArray(291) { us(late[it]) }, us(290), us(291)))
+        // More than a quarter of a short clip.
+        val short = listOf(0, 1, 2, 3, 4, 5, 9, 6, 7, 8)
+        assertEquals(10, ClipRules.samplesToKeep(LongArray(10) { us(short[it]) }, us(9), us(10)))
+        // A quarter or less is fine.
+        val fine = listOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 11, 9, 10)
+        assertEquals(9, ClipRules.samplesToKeep(LongArray(12) { us(fine[it]) }, us(11), us(12)))
+    }
+
+    @Test
+    fun nothingToLeaveOutKeepsEverything() {
+        val file = LongArray(150) { us(it) }
+        assertEquals(150, ClipRules.samplesToKeep(file, cutUs = us(150), endUs = us(150)))
+        assertEquals("fewer than two frames would stay", 150, ClipRules.samplesToKeep(file, cutUs = us(1), endUs = us(150)))
+        assertEquals(0, ClipRules.samplesToKeep(LongArray(0), cutUs = 0, endUs = 0))
+        // Times before zero are times like any other.
+        val early = LongArray(150) { us(it) - 66_666 }
+        assertEquals(149, ClipRules.samplesToKeep(early, cutUs = us(149) - 66_666, endUs = us(150) - 66_666))
+    }
 }

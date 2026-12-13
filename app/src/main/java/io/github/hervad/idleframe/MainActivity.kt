@@ -180,7 +180,10 @@ class MainActivity : Activity() {
             String.format(Locale.getDefault(), "%.0f", info.framesPerSecond),
             String.format(Locale.getDefault(), "%.1f", info.durationMs / 1000.0)
         )
-        return if (clip.repeats > 1) summary + "\n" + getString(R.string.clip_repeats, clip.repeats) else summary
+        val lines = mutableListOf(summary)
+        if (info.leftOutFrames > 0) lines.add(getString(R.string.clip_left_out, info.leftOutFrames))
+        if (clip.repeats > 1) lines.add(getString(R.string.clip_repeats, clip.repeats))
+        return lines.joinToString("\n")
     }
 
     private fun refusalText(reason: ClipImporter.Reason): String = when (reason) {

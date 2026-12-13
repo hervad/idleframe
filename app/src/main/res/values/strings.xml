@@ -9,6 +9,7 @@
     <string name="importing">Importing…</string>
     <string name="turning">This video is stored sideways, as phone cameras store portrait recordings. Storing it upright, which can take a minute…</string>
     <string name="clip_summary">%1$d × %2$d, %3$s frames per second, %4$s seconds</string>
+    <string name="clip_left_out">It ended on a black frame, which would blink at every restart. Frames left out at the end: %1$d.</string>
     <string name="clip_repeats">Stored as %1$d repeats, so that it restarts less often.</string>
     <string name="kept_previous">The video chosen before was kept:</string>
     <string name="warn_ten_bit">This video is 10-bit. Phones can freeze on 10-bit video.</string>

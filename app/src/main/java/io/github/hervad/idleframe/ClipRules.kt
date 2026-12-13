@@ -10,7 +10,9 @@ internal data class ClipInfo(
     val framesPerSecond: Double,
     val tenBit: Boolean,
     /** How long the clip's longest-standing frame stays up; 0 if unknown. Read by [StallRule]. */
-    val longestFrameMs: Long = 0
+    val longestFrameMs: Long = 0,
+    /** How many frames at the end were left out because the clip ended on a black frame. */
+    val leftOutFrames: Int = 0
 )
 
 /**
@@ -30,6 +32,24 @@ internal object ClipRules {
 
     /** Largest video track that is copied into the app's storage. */
     const val MAX_STORED_BYTES = 250L * 1024 * 1024
+
+    /** A black ending of more frames than this is taken for part of the clip and stays. */
+    const val MAX_TRAILING_BLACK_FRAMES = 3
+
+    /** A black ending longer than this is taken for part of the clip and stays. */
+    const val MAX_TRAILING_BLACK_MS = 200L
+
+    /** Leaving out a black ending may cost at most this much of the clip's length ... */
+    const val MAX_LEFT_OUT_MS = 1_000L
+
+    /** ... and at most one frame in this many. */
+    const val MAX_LEFT_OUT_SHARE = 4
+
+    /** A pixel whose red, green and blue are all this low or lower, of 255, counts as black. */
+    private const val BLACK_BRIGHTNESS = 24
+
+    /** A picture counts as black if this many of 100 pixels are black. */
+    private const val BLACK_PIXELS_OF_100 = 99
 
     /** A little above 30, so that 30000/1001 and rounding do not count as "more than 30". */
     private const val FPS_LIMIT = 30.5
@@ -59,6 +79,86 @@ internal object ClipRules {
         var longest = sorted[0] + passUs - sorted[sorted.size - 1]
         for (i in 1 until sorted.size) longest = maxOf(longest, sorted[i] - sorted[i - 1])
         return maxOf(longest, 0)
+    }
+
+    /**
+     * True if a picture is black all over. A transparent pixel counts as black,
+     * because that is how [GifConverter] draws it.
+     *
+     * @param argbPixels the picture's pixels as 0xAARRGGBB
+     */
+    fun isBlack(argbPixels: IntArray): Boolean {
+        if (argbPixels.isEmpty()) return false
+        var black = 0
+        for (pixel in argbPixels) {
+            if ((pixel ushr 24) < 128) {
+                black++
+                continue
+            }
+            // The brightest of red, green and blue: a pure dark colour is dark, a pure bright one is not.
+            val brightest = maxOf((pixel shr 16) and 0xFF, (pixel shr 8) and 0xFF, pixel and 0xFF)
+            if (brightest <= BLACK_BRIGHTNESS) black++
+        }
+        return black.toLong() * 100 >= argbPixels.size.toLong() * BLACK_PIXELS_OF_100
+    }
+
+    /**
+     * How many frames at the end of a clip are a black ending to leave out.
+     *
+     * Some files end on a black frame that is not part of the picture: every time
+     * the clip starts again it shows as a blink. Such an ending is short and comes
+     * straight after a normal picture. A clip that stays black for longer (a fade,
+     * a pause) or that starts black as well is meant to be like that and is kept
+     * whole, as is a clip of which a frame could not be read.
+     *
+     * @param showTimesUs when each frame is shown, in rising order
+     * @param endUs when the last frame's time is over
+     * @param isBlackAt whether the frame with that index is black; null if it could not be read
+     * @return 0 if nothing is to be left out
+     */
+    fun trailingBlack(showTimesUs: LongArray, endUs: Long, isBlackAt: (Int) -> Boolean?): Int {
+        val frames = showTimesUs.size
+        if (frames < 3 || isBlackAt(frames - 1) != true) return 0
+        var count = 1
+        while (true) {
+            val before = frames - 1 - count
+            if (before < 1) return 0 // fewer than two frames would stay
+            val black = isBlackAt(before) ?: return 0
+            if (!black) break
+            count++
+            if (count > MAX_TRAILING_BLACK_FRAMES) return 0
+        }
+        if (endUs - showTimesUs[frames - count] > MAX_TRAILING_BLACK_MS * 1000) return 0
+        if (isBlackAt(0) != false) return 0
+        return count
+    }
+
+    /**
+     * How many samples to copy, from the start of a file, to leave out everything
+     * shown at [cutUs] or later.
+     *
+     * A file stores frames in decoding order, and a copy can only stop, not skip:
+     * frames stored after the first one to leave out may need it. So they go as
+     * well, and they are frames shown just before it. The cut is used only if it
+     * leaves no hole (every kept frame is shown before every frame left out) and
+     * costs little; otherwise everything is kept.
+     *
+     * @param fileTimesUs when each sample is shown, in the order the file stores them
+     * @param endUs when the last frame's time is over
+     * @return the number of samples to keep; all of them if there is no clean cut
+     */
+    fun samplesToKeep(fileTimesUs: LongArray, cutUs: Long, endUs: Long): Int {
+        val all = fileTimesUs.size
+        val keep = fileTimesUs.indexOfFirst { it >= cutUs }
+        if (keep < 2) return all // nothing to leave out, or fewer than two frames would stay
+        var lastKept = Long.MIN_VALUE
+        for (i in 0 until keep) lastKept = maxOf(lastKept, fileTimesUs[i])
+        var firstLeftOut = Long.MAX_VALUE
+        for (i in keep until all) firstLeftOut = minOf(firstLeftOut, fileTimesUs[i])
+        if (lastKept >= firstLeftOut) return all
+        if (endUs - firstLeftOut > MAX_LEFT_OUT_MS * 1000) return all
+        if ((all - keep).toLong() * MAX_LEFT_OUT_SHARE > all) return all
+        return keep
     }
 
     fun repeats(durationMs: Long): Int {
