@@ -10,7 +10,8 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 - **Low battery cost.** One hardware-decoded video, written straight to the wallpaper surface, paused
   whenever the wallpaper is hidden.
 
-**Status: work in progress.** There is no release yet. Read "What does not work yet" before building it.
+**Status: version 0.1.0, the first release** (tag `v0.1.0`, 2026-12-13). Built for and tested on one phone, a
+Pixel 9a with Android 17. Read "What does not work yet" before relying on it.
 
 ## What it does
 
