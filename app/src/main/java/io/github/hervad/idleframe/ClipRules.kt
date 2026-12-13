@@ -48,8 +48,14 @@ internal object ClipRules {
     /** A pixel whose red, green and blue are all this low or lower, of 255, counts as black. */
     private const val BLACK_BRIGHTNESS = 24
 
-    /** A picture counts as black if this many of 100 pixels are black. */
-    private const val BLACK_PIXELS_OF_100 = 99
+    /** A picture counts as black if at least this many of 100 pixels are black. */
+    private const val BLACK_PICTURE = 99
+
+    /**
+     * The frame before a black ending counts as a normal picture if fewer than
+     * this many of 100 pixels are black. In between, the clip is fading out.
+     */
+    private const val NORMAL_PICTURE = 50
 
     /** A little above 30, so that 30000/1001 and rounding do not count as "more than 30". */
     private const val FPS_LIMIT = 30.5
@@ -82,13 +88,13 @@ internal object ClipRules {
     }
 
     /**
-     * True if a picture is black all over. A transparent pixel counts as black,
-     * because that is how [GifConverter] draws it.
+     * How many of 100 pixels of a picture are black, rounded down. A transparent
+     * pixel counts as black, because that is how [GifConverter] draws it.
      *
      * @param argbPixels the picture's pixels as 0xAARRGGBB
      */
-    fun isBlack(argbPixels: IntArray): Boolean {
-        if (argbPixels.isEmpty()) return false
+    fun blackOf100(argbPixels: IntArray): Int {
+        if (argbPixels.isEmpty()) return 0
         var black = 0
         for (pixel in argbPixels) {
             if ((pixel ushr 24) < 128) {
@@ -99,7 +105,7 @@ internal object ClipRules {
             val brightest = maxOf((pixel shr 16) and 0xFF, (pixel shr 8) and 0xFF, pixel and 0xFF)
             if (brightest <= BLACK_BRIGHTNESS) black++
         }
-        return black.toLong() * 100 >= argbPixels.size.toLong() * BLACK_PIXELS_OF_100
+        return (black.toLong() * 100 / argbPixels.size).toInt()
     }
 
     /**
@@ -107,29 +113,32 @@ internal object ClipRules {
      *
      * Some files end on a black frame that is not part of the picture: every time
      * the clip starts again it shows as a blink. Such an ending is short and comes
-     * straight after a normal picture. A clip that stays black for longer (a fade,
-     * a pause) or that starts black as well is meant to be like that and is kept
-     * whole, as is a clip of which a frame could not be read.
+     * straight after a normal picture. A clip that stays black for longer (a pause),
+     * that darkens towards its end (a fade) or that starts black as well is meant
+     * to be like that and is kept whole, as is a clip of which a frame could not
+     * be read.
      *
      * @param showTimesUs when each frame is shown, in rising order
      * @param endUs when the last frame's time is over
-     * @param isBlackAt whether the frame with that index is black; null if it could not be read
+     * @param blackOf100At [blackOf100] of the frame with that index; null if it could not be read
      * @return 0 if nothing is to be left out
      */
-    fun trailingBlack(showTimesUs: LongArray, endUs: Long, isBlackAt: (Int) -> Boolean?): Int {
+    fun trailingBlack(showTimesUs: LongArray, endUs: Long, blackOf100At: (Int) -> Int?): Int {
         val frames = showTimesUs.size
-        if (frames < 3 || isBlackAt(frames - 1) != true) return 0
+        if (frames < 3) return 0
+        if ((blackOf100At(frames - 1) ?: return 0) < BLACK_PICTURE) return 0
         var count = 1
         while (true) {
             val before = frames - 1 - count
             if (before < 1) return 0 // fewer than two frames would stay
-            val black = isBlackAt(before) ?: return 0
-            if (!black) break
+            val black = blackOf100At(before) ?: return 0
+            if (black < NORMAL_PICTURE) break
+            if (black < BLACK_PICTURE) return 0 // neither black nor a normal picture: a fade
             count++
             if (count > MAX_TRAILING_BLACK_FRAMES) return 0
         }
         if (endUs - showTimesUs[frames - count] > MAX_TRAILING_BLACK_MS * 1000) return 0
-        if (isBlackAt(0) != false) return 0
+        if ((blackOf100At(0) ?: return 0) >= BLACK_PICTURE) return 0
         return count
     }
 

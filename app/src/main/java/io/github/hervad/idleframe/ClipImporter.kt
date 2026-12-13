@@ -320,7 +320,7 @@ internal object ClipImporter {
         val retriever = MediaMetadataRetriever()
         try {
             if (upright != null) retriever.setDataSource(upright.path) else retriever.setDataSource(context, uri)
-            val black = ClipRules.trailingBlack(shownUs, endUs) { index -> isBlackAt(retriever, shownUs[index]) }
+            val black = ClipRules.trailingBlack(shownUs, endUs) { index -> blackOf100At(retriever, shownUs[index]) }
             if (black == 0) return all
             return ClipRules.samplesToKeep(fileTimesUs, shownUs[all - black], endUs)
         } catch (e: Exception) {
@@ -337,8 +337,8 @@ internal object ClipImporter {
         }
     }
 
-    /** Whether the frame shown at [timeUs] is black; null if it cannot be read. */
-    private fun isBlackAt(retriever: MediaMetadataRetriever, timeUs: Long): Boolean? {
+    /** How many of 100 pixels of the frame shown at [timeUs] are black; null if it cannot be read. */
+    private fun blackOf100At(retriever: MediaMetadataRetriever, timeUs: Long): Int? {
         if (timeUs < 0) return null // the retriever takes a time before zero for "any frame"
         val frame = retriever.getScaledFrameAtTime(
             timeUs, MediaMetadataRetriever.OPTION_CLOSEST, LOOK_SIZE, LOOK_SIZE
@@ -346,7 +346,7 @@ internal object ClipImporter {
         val pixels = IntArray(frame.width * frame.height)
         frame.getPixels(pixels, 0, frame.width, 0, 0, frame.width, frame.height)
         frame.recycle()
-        return ClipRules.isBlack(pixels)
+        return ClipRules.blackOf100(pixels)
     }
 
     /** Stores the video upright in a file of its own, imports that file and removes it. */

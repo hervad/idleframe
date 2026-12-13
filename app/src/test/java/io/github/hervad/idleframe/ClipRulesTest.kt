@@ -113,72 +113,85 @@ class ClipRulesTest {
         IntArray(pixels) { if (it < bright) other else fill }
 
     @Test
-    fun aPictureIsBlackIfAlmostAllOfItIs() {
-        assertTrue(ClipRules.isBlack(picture(1000, bright = 0)))
-        assertTrue("1 pixel in 100 may be bright", ClipRules.isBlack(picture(1000, bright = 10)))
-        assertFalse(ClipRules.isBlack(picture(1000, bright = 11)))
-        assertFalse(ClipRules.isBlack(picture(1000, bright = 1000)))
-        assertFalse("no picture", ClipRules.isBlack(IntArray(0)))
+    fun blackPixelsAreCountedOfAHundred() {
+        assertEquals(100, ClipRules.blackOf100(picture(1000, bright = 0)))
+        assertEquals(99, ClipRules.blackOf100(picture(1000, bright = 10)))
+        assertEquals("rounded down", 98, ClipRules.blackOf100(picture(1000, bright = 11)))
+        assertEquals(50, ClipRules.blackOf100(picture(1000, bright = 500)))
+        assertEquals(0, ClipRules.blackOf100(picture(1000, bright = 1000)))
+        assertEquals("no picture", 0, ClipRules.blackOf100(IntArray(0)))
     }
 
     @Test
     fun nearlyBlackAndTransparentPixelsCountAsBlack() {
-        val darkGrey = 0xFF181818.toInt()       // 24 of 255
-        val grey = 0xFF191919.toInt()           // 25 of 255
-        val transparentWhite = 0x00FFFFFF
-        assertTrue(ClipRules.isBlack(picture(1000, bright = 1000, other = darkGrey)))
-        assertFalse(ClipRules.isBlack(picture(1000, bright = 1000, other = grey)))
-        assertTrue(ClipRules.isBlack(picture(1000, bright = 1000, other = transparentWhite)))
+        fun all(colour: Int) = ClipRules.blackOf100(picture(1000, bright = 1000, other = colour))
+        assertEquals(100, all(0xFF181818.toInt()))      // 24 of 255
+        assertEquals(0, all(0xFF191919.toInt()))        // 25 of 255
+        assertEquals(100, all(0x00FFFFFF))              // transparent white
         // A pure colour is not black, however dark it looks as grey; a dark one is.
-        assertFalse(ClipRules.isBlack(picture(1000, bright = 1000, other = 0xFF0000FF.toInt())))
-        assertFalse(ClipRules.isBlack(picture(1000, bright = 1000, other = 0xFF00FF00.toInt())))
-        assertTrue(ClipRules.isBlack(picture(1000, bright = 1000, other = 0xFF000018.toInt())))
+        assertEquals(0, all(0xFF0000FF.toInt()))
+        assertEquals(0, all(0xFF00FF00.toInt()))
+        assertEquals(100, all(0xFF000018.toInt()))
     }
 
-    /** Thirty frames a second; [blackFrames] says which are black, null which cannot be read. */
-    private fun trailing(frames: Int, stepUs: Long = 33_333, blackFrames: Map<Int, Boolean?>): Int {
+    /**
+     * Thirty frames a second. [blackOf100] says how much of a frame is black, null that it
+     * cannot be read; every frame not named is a normal picture with nothing black.
+     */
+    private fun trailing(frames: Int, stepUs: Long = 33_333, blackOf100: Map<Int, Int?>): Int {
         val times = LongArray(frames) { it * stepUs }
         return ClipRules.trailingBlack(times, frames * stepUs) { index ->
-            if (blackFrames.containsKey(index)) blackFrames[index] else false
+            if (blackOf100.containsKey(index)) blackOf100[index] else 0
         }
     }
 
     @Test
     fun aShortBlackEndingAfterANormalPictureIsLeftOut() {
-        assertEquals(0, trailing(291, blackFrames = emptyMap()))
-        assertEquals(1, trailing(291, blackFrames = mapOf(290 to true)))
-        assertEquals(2, trailing(291, blackFrames = mapOf(290 to true, 289 to true)))
-        assertEquals(3, trailing(291, blackFrames = mapOf(290 to true, 289 to true, 288 to true)))
+        assertEquals(0, trailing(291, blackOf100 = emptyMap()))
+        assertEquals(1, trailing(291, blackOf100 = mapOf(290 to 100)))
+        assertEquals(1, trailing(291, blackOf100 = mapOf(290 to 99, 289 to 49, 0 to 98)))
+        assertEquals(2, trailing(291, blackOf100 = mapOf(290 to 100, 289 to 100)))
+        assertEquals(3, trailing(291, blackOf100 = mapOf(290 to 100, 289 to 100, 288 to 100)))
+        assertEquals("not quite black", 0, trailing(291, blackOf100 = mapOf(290 to 98)))
     }
 
     @Test
     fun aLongerBlackEndingIsPartOfTheClip() {
-        assertEquals(0, trailing(291, blackFrames = mapOf(290 to true, 289 to true, 288 to true, 287 to true)))
+        assertEquals(0, trailing(291, blackOf100 = mapOf(290 to 100, 289 to 100, 288 to 100, 287 to 100)))
         // Two black frames of a slow clip stay up for longer than a blink.
-        assertEquals(0, trailing(20, stepUs = 125_000, blackFrames = mapOf(19 to true, 18 to true)))
-        assertEquals(1, trailing(20, stepUs = 125_000, blackFrames = mapOf(19 to true)))
+        assertEquals(0, trailing(20, stepUs = 125_000, blackOf100 = mapOf(19 to 100, 18 to 100)))
+        assertEquals(1, trailing(20, stepUs = 125_000, blackOf100 = mapOf(19 to 100)))
         // One black frame that stays up for a second is a pause.
-        assertEquals(0, trailing(6, stepUs = 1_000_000, blackFrames = mapOf(5 to true)))
+        assertEquals(0, trailing(6, stepUs = 1_000_000, blackOf100 = mapOf(5 to 100)))
+    }
+
+    @Test
+    fun aClipThatFadesOutIsKeptWhole() {
+        // As measured on a one-second fade: the frame before the black ones is mostly black.
+        assertEquals(0, trailing(150, blackOf100 = mapOf(149 to 100, 148 to 100, 147 to 85, 146 to 3)))
+        assertEquals(0, trailing(150, blackOf100 = mapOf(149 to 100, 148 to 50)))
+        assertEquals(1, trailing(150, blackOf100 = mapOf(149 to 100, 148 to 49)))
     }
 
     @Test
     fun aClipThatStartsBlackAsWellIsKeptWhole() {
-        assertEquals(0, trailing(291, blackFrames = mapOf(290 to true, 0 to true)))
+        assertEquals(0, trailing(291, blackOf100 = mapOf(290 to 100, 0 to 100)))
+        assertEquals(0, trailing(291, blackOf100 = mapOf(290 to 100, 0 to 99)))
     }
 
     @Test
     fun aFrameThatCannotBeReadLeavesTheClipWhole() {
-        assertEquals(0, trailing(291, blackFrames = mapOf(290 to null)))
-        assertEquals(0, trailing(291, blackFrames = mapOf(290 to true, 289 to null)))
-        assertEquals(0, trailing(291, blackFrames = mapOf(290 to true, 0 to null)))
+        assertEquals(0, trailing(291, blackOf100 = mapOf(290 to null)))
+        assertEquals(0, trailing(291, blackOf100 = mapOf(290 to 100, 289 to null)))
+        assertEquals(0, trailing(291, blackOf100 = mapOf(290 to 100, 0 to null)))
     }
 
     @Test
     fun atLeastTwoFramesStay() {
-        assertEquals(0, trailing(2, blackFrames = mapOf(1 to true)))
-        assertEquals(1, trailing(3, blackFrames = mapOf(2 to true)))
-        assertEquals(0, trailing(3, blackFrames = mapOf(2 to true, 1 to true)))
-        assertEquals(0, trailing(0, blackFrames = emptyMap()))
+        assertEquals(0, trailing(2, blackOf100 = mapOf(1 to 100)))
+        assertEquals(1, trailing(3, blackOf100 = mapOf(2 to 100)))
+        assertEquals(0, trailing(3, blackOf100 = mapOf(2 to 100, 1 to 100)))
+        assertEquals(0, trailing(0, blackOf100 = emptyMap()))
     }
 
     private fun us(frame: Int) = frame * 100_000L / 3
