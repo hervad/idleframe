@@ -15,6 +15,16 @@ internal data class ClipInfo(
     val leftOutFrames: Int = 0
 )
 
+/** What import looks at in a frame to tell a black one from a picture. */
+internal class FrameLook(
+    /** How many of 100 pixels are black, rounded down. */
+    val blackOf100: Int,
+    /** The average, over all pixels, of the brightest of red, green and blue: 0 to 255. */
+    val brightness: Int
+) {
+    val isBlack: Boolean get() = blackOf100 >= ClipRules.BLACK_PICTURE
+}
+
 /**
  * The rules import applies to a clip. No android.* imports, so they are
  * unit-tested on a plain JVM.
@@ -49,13 +59,16 @@ internal object ClipRules {
     private const val BLACK_BRIGHTNESS = 24
 
     /** A picture counts as black if at least this many of 100 pixels are black. */
-    private const val BLACK_PICTURE = 99
+    const val BLACK_PICTURE = 99
 
     /**
-     * The frame before a black ending counts as a normal picture if fewer than
-     * this many of 100 pixels are black. In between, the clip is fading out.
+     * A clip that fades out is told by looking this far back from its last picture:
+     * if the picture was clearly brighter then, the black ending is where it was going.
      */
-    private const val NORMAL_PICTURE = 50
+    const val FADE_LOOK_BACK_MS = 500L
+
+    /** "Clearly brighter": the last picture has less than this many tenths of the earlier brightness. */
+    private const val FADE_TENTHS = 7
 
     /** A little above 30, so that 30000/1001 and rounding do not count as "more than 30". */
     private const val FPS_LIMIT = 30.5
@@ -88,14 +101,15 @@ internal object ClipRules {
     }
 
     /**
-     * How many of 100 pixels of a picture are black, rounded down. A transparent
-     * pixel counts as black, because that is how [GifConverter] draws it.
+     * Looks at a picture. A transparent pixel counts as black, because that is
+     * how [GifConverter] draws it.
      *
      * @param argbPixels the picture's pixels as 0xAARRGGBB
      */
-    fun blackOf100(argbPixels: IntArray): Int {
-        if (argbPixels.isEmpty()) return 0
+    fun look(argbPixels: IntArray): FrameLook {
+        if (argbPixels.isEmpty()) return FrameLook(0, 0)
         var black = 0
+        var sum = 0L
         for (pixel in argbPixels) {
             if ((pixel ushr 24) < 128) {
                 black++
@@ -104,8 +118,9 @@ internal object ClipRules {
             // The brightest of red, green and blue: a pure dark colour is dark, a pure bright one is not.
             val brightest = maxOf((pixel shr 16) and 0xFF, (pixel shr 8) and 0xFF, pixel and 0xFF)
             if (brightest <= BLACK_BRIGHTNESS) black++
+            sum += brightest
         }
-        return (black.toLong() * 100 / argbPixels.size).toInt()
+        return FrameLook((black.toLong() * 100 / argbPixels.size).toInt(), (sum / argbPixels.size).toInt())
     }
 
     /**
@@ -113,32 +128,37 @@ internal object ClipRules {
      *
      * Some files end on a black frame that is not part of the picture: every time
      * the clip starts again it shows as a blink. Such an ending is short and comes
-     * straight after a normal picture. A clip that stays black for longer (a pause),
-     * that darkens towards its end (a fade) or that starts black as well is meant
-     * to be like that and is kept whole, as is a clip of which a frame could not
-     * be read.
+     * straight after a picture that is as bright as the clip was half a second
+     * before. A clip that stays black for longer (a pause), that darkens towards
+     * its end (a fade) or that starts black as well is meant to be like that and
+     * is kept whole, as is a clip of which a frame could not be read.
      *
      * @param showTimesUs when each frame is shown, in rising order
      * @param endUs when the last frame's time is over
-     * @param blackOf100At [blackOf100] of the frame with that index; null if it could not be read
+     * @param lookAt [look] at the frame with that index; null if it could not be read
      * @return 0 if nothing is to be left out
      */
-    fun trailingBlack(showTimesUs: LongArray, endUs: Long, blackOf100At: (Int) -> Int?): Int {
+    fun trailingBlack(showTimesUs: LongArray, endUs: Long, lookAt: (Int) -> FrameLook?): Int {
         val frames = showTimesUs.size
         if (frames < 3) return 0
-        if ((blackOf100At(frames - 1) ?: return 0) < BLACK_PICTURE) return 0
+        if (!(lookAt(frames - 1) ?: return 0).isBlack) return 0
         var count = 1
+        var lastPicture: FrameLook
         while (true) {
-            val before = frames - 1 - count
-            if (before < 1) return 0 // fewer than two frames would stay
-            val black = blackOf100At(before) ?: return 0
-            if (black < NORMAL_PICTURE) break
-            if (black < BLACK_PICTURE) return 0 // neither black nor a normal picture: a fade
+            val index = frames - 1 - count
+            if (index < 1) return 0 // fewer than two frames would stay
+            lastPicture = lookAt(index) ?: return 0
+            if (!lastPicture.isBlack) break
             count++
             if (count > MAX_TRAILING_BLACK_FRAMES) return 0
         }
-        if (endUs - showTimesUs[frames - count] > MAX_TRAILING_BLACK_MS * 1000) return 0
-        if ((blackOf100At(0) ?: return 0) >= BLACK_PICTURE) return 0
+        val firstBlack = frames - count
+        if (endUs - showTimesUs[firstBlack] > MAX_TRAILING_BLACK_MS * 1000) return 0
+        var earlier = firstBlack - 1
+        while (earlier > 0 && showTimesUs[firstBlack - 1] - showTimesUs[earlier] < FADE_LOOK_BACK_MS * 1000) earlier--
+        val earlierPicture = lookAt(earlier) ?: return 0
+        if (lastPicture.brightness * 10 < earlierPicture.brightness * FADE_TENTHS) return 0
+        if ((lookAt(0) ?: return 0).isBlack) return 0
         return count
     }
 

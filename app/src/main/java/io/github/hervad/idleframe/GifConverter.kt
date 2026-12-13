@@ -83,21 +83,21 @@ internal object GifConverter {
     /**
      * How many frames of the animation to convert: all of them, or fewer if it ends
      * on a black frame ([ClipRules.trailingBlack]). Draws the animation once to
-     * look at its first frame and its last few.
+     * look at its frames.
      */
     private fun framesWithoutBlackEnd(gif: GifDecoder, deadline: Long): Int {
         val all = gif.frameCount
         val startsUs = LongArray(all)
-        val black = IntArray(all)
+        val looks = arrayOfNulls<FrameLook>(all)
         var timeUs = 0L
         gif.rewind()
         for (index in 0 until all) {
             if (SystemClock.elapsedRealtime() > deadline) throw IllegalStateException("time limit")
             startsUs[index] = timeUs
             timeUs += gif.advance() * 1000L
-            if (index == 0 || index >= all - 1 - ClipRules.MAX_TRAILING_BLACK_FRAMES) black[index] = ClipRules.blackOf100(gif.pixels)
+            looks[index] = ClipRules.look(gif.pixels)
         }
-        return all - ClipRules.trailingBlack(startsUs, timeUs) { index -> black[index] }
+        return all - ClipRules.trailingBlack(startsUs, timeUs) { index -> looks[index] }
     }
 
     private fun convertWith(encoderName: String?, gifBytes: ByteArray, out: File, deadline: Long): Converted {
