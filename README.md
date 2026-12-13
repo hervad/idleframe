@@ -23,6 +23,10 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
 - It says so when a video is not ideal (10-bit, more pixels than the screen, more than 30 frames per second)
   and gives the ffmpeg command that converts it. A very short video is stored as repeats so that it restarts
   less often.
+- A video or GIF that ends on a black frame would blink every time it starts again. If the black ending is
+  short (at most three frames and 0.2 seconds) and follows a normal picture, it is left out when you choose
+  the file, and the app says how many frames it left out. A video is copied without being encoded again, so
+  frames that the file stores after the black one go as well: at most a second and a quarter of the video.
 - A video stored sideways with a rotation flag, as phone cameras store portrait recordings, is stored upright
   when you choose it. This is the one case in which a video is encoded again: on a Pixel 9a it takes a
   little less than the video's own length, and it costs a little quality.
@@ -62,6 +66,7 @@ three 90-second runs each, radios not counted:
 | --- | --- |
 | A sideways video that is 10-bit, or needs more than three minutes of work to store upright (some minutes of 1080 × 1920 video), is refused. | Not planned. Store it upright on a computer: `ffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4` |
 | A stall is noticed by the frame count only for videos of 20 frames per second or more. Slower ones, most GIFs among them, are watched by their playback position alone. | Not planned: the phone's count is of decoded frames, and on a slow video it stands still for seconds while all is well. |
+| A black frame at the start of a file stays. So does a black ending that is longer than three frames or 0.2 seconds, one that the video fades into, one in a file that also starts black, and one in a video with more than 600 frames after its last sync frame. | Not planned: these are taken for part of the picture, and the first frame is the one every later frame builds on. Cut the file on a computer. |
 
 [AUDIT.md](AUDIT.md) lists every known defect.
 

@@ -60,6 +60,7 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | Import warns about 10-bit, oversized and fast clips | They cost battery or risk a freeze |
 | Import keeps one small frame of the clip; the wallpaper answers Android's question for its colours from it (`onComputeColors`) | The system's colour theme and the text over the wallpaper can follow the clip |
 | Clips shorter than 5 seconds are stored as repeats of at least 10 seconds | Every restart of a loop holds the picture for a frame or two |
+| Import leaves out a short black ending (at most three frames and 200 ms, straight after a picture as bright as half a second before; `ClipRules.trailingBlack`). For a video the copy stops at the first sample, in file order, shown at or after it (`ClipRules.samplesToKeep`); a GIF is converted without those frames. The settings screen says how many frames went. | Some files end on a black frame that is not part of the picture; it showed as a blink at every restart |
 | A GIF is converted to H.264 video at import, each frame keeping its own delay; the phone's default encoder is tried first, then Android's software encoder | One playback path for videos and GIFs; no GIF parsing in the wallpaper service |
 | A GIF of at most 512 × 512 pixels is stored at twice its size (or a larger even multiple); a larger one gets the average colour of each two-by-two block | Video stores colour at half the resolution of brightness. At its own size a line one pixel wide lost its colour: a test GIF of pixel art compared with its video at 11 dB before and 43 dB after. |
 
@@ -76,6 +77,12 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 - **The frame count is used to notice a stall only for clips of 20 frames per second or more.** The count
   Android gives is of decoded frames; on a GIF with one frame per second it stood still for more than two
   seconds on a healthy player. Slower clips are watched by their playback position alone.
+- **A black ending is left out only when it is clearly a stray one.** Kept: an ending of more than three
+  frames or 200 ms, one after a picture that fell below seven tenths of its brightness within the last half
+  second (a fade), one in a file whose first frame is black too, and one in a video with more than 600
+  frames after its last sync frame (import would have to decode them all to look). A black frame at the
+  start of a file always stays. Leaving the ending out can cost up to a second and a quarter of a video,
+  because frames stored after the black one are shown before it and may need it.
 - The defects still open are listed in [AUDIT.md](AUDIT.md).
 
 ## Files changed from upstream
