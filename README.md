@@ -23,16 +23,20 @@ by codeg0blin, starting from version 1.3.0. It has three aims:
   size, so that fine lines keep their colours.
 - The app keeps its own copy of the video, without the sound track. The original file can be moved or
   deleted afterwards, and the app holds no permission to read it.
-- It says so when a video is not ideal (10-bit, more pixels than the screen, more than 30 frames per second)
-  and gives the ffmpeg command that converts it. A very short video is stored as repeats so that it restarts
-  less often.
+- A video that is heavier than a wallpaper needs is converted on the phone when you choose it: one with 45
+  frames per second or more keeps every second frame (or every third, and so on, down to at most 30 a
+  second), one with more pixels than the screen is made smaller, and 10-bit video becomes 8-bit. The app
+  shows how far the conversion is, and afterwards what the file itself was like. Nothing has to be prepared
+  on a computer.
+- A very short video is stored as repeats so that it restarts less often.
 - A video or GIF that ends on a black frame would blink every time it starts again. If the black ending is
   short (at most three frames and 0.2 seconds) and follows a normal picture, it is left out when you choose
   the file, and the app says how many frames it left out. A video is copied without being encoded again, so
   frames that the file stores after the black one go as well: at most a second and a quarter of the video.
 - A video stored sideways with a rotation flag, as phone cameras store portrait recordings, is stored upright
-  when you choose it. This is the one case in which a video is encoded again: on a Pixel 9a it takes a
-  little less than the video's own length, and it costs a little quality.
+  when you choose it, in the same conversion. Converting is the one case in which a video is encoded again.
+  On a Pixel 9a it takes about as long as the video plays, up to two and a half times as long for 4K at
+  60 frames per second, and it costs a little quality (about 50 dB against the original on a test pattern).
 - The video loops, muted, at normal speed, cropped to fill the screen.
 - Set separately for the home screen and the lock screen, only the one that is showing plays. The other
   keeps an idle decoder, so setting it for "Home screen and lock screen" together is the lighter choice.
@@ -60,14 +64,16 @@ three 90-second runs each, radios not counted:
 - Playing costs about 160 mW more than the same picture standing still. This phone's battery holds roughly
   19,000 mWh, so that is a little under one percent of the battery per hour of looking at the home screen.
 - While the wallpaper is hidden, or the screen is off, the app uses no processor time.
-- These are numbers for one phone and one video. A larger, faster or 10-bit video costs more; the app warns
-  about those.
+- These are numbers for one phone and one video. A larger, faster or 10-bit video would cost more; the app
+  converts those when you choose them.
 
 ## What does not work yet
 
 | Limit | Planned |
 | --- | --- |
-| A sideways video that is 10-bit, or needs more than three minutes of work to store upright (some minutes of 1080 × 1920 video), is refused. | Not planned. Store it upright on a computer: `ffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4` |
+| A video that needs more than three minutes of work to convert (on a Pixel 9a about a minute of 4K at 60 frames per second, or some minutes of 1080 × 1920) is stored as it is, with a line that says so. If it is stored sideways it is refused, because it cannot be shown as it is. | Not planned |
+| High-dynamic-range video is converted only if the phone's decoder gives it in the ordinary range. On a Pixel 9a it does for HLG, the kind phone cameras record, and it did not for a PQ (HDR10) test file, which is then stored as it is, 10-bit, with a note. | Not planned |
+| A video with between 30 and 45 frames per second keeps all its frames, and the app says that this costs battery. A GIF is not thinned out or made smaller either. | Not planned: half of 40 frames a second would be too few |
 | A stall is noticed by the frame count only for videos of 20 frames per second or more. Slower ones, most GIFs among them, are watched by their playback position alone. | Not planned: the phone's count is of decoded frames, and on a slow video it stands still for seconds while all is well. |
 | A black frame at the start of a file stays. So does a black ending that is longer than three frames or 0.2 seconds, one that the video fades into, one in a file that also starts black, and one in a video with more than 600 frames after its last sync frame. | Not planned: these are taken for part of the picture, and the first frame is the one every later frame builds on. Cut the file on a computer. |
 
@@ -81,7 +87,7 @@ release build and a check script. [CHANGES.md](CHANGES.md) gives the reason for 
 
 | | Upstream 1.3.0 | Idleframe |
 | --- | --- | --- |
-| Kotlin source | 2,408 lines | 2,729 lines (865 after the removals; import, GIF conversion, storing a video upright and the checks on playback were written since) |
+| Kotlin source | 2,408 lines | 3,095 lines (865 after the removals; import, the conversion of GIFs and of heavy or sideways videos, and the checks on playback were written since) |
 | Permissions | 3 | 0 |
 | Libraries besides Kotlin's standard library | 7 | 0 |
 | Minimum Android version | 8.0 | 14 |
@@ -90,7 +96,8 @@ release build and a check script. [CHANGES.md](CHANGES.md) gives the reason for 
 
 Android 14 (API 34) or newer. Developed on and for a Pixel 9a; other phones are untested.
 
-Recommended video: 8-bit H.264 or H.265, no wider than 1080 pixels, 30 frames per second, stored upright.
+Any video the phone can decode will do. One that is 8-bit, no larger than the screen, at most 30 frames per
+second and stored upright is taken as it is, without any loss; others are converted when you choose them.
 
 ## Build
 

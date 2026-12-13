@@ -56,8 +56,8 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 | About a second after every start, the playback position is checked, and for videos of 20 frames per second or more also the player's count of decoded frames (`StallRule`); a player that has not moved is replaced | A player once froze while reporting that it was playing; its frame count stood still |
 | Logs carry the kind of an exception, never the exception or a file link | An exception's message can contain the link of the user's file |
 | Import: the chosen file's video track is copied, without re-encoding, into the app's storage, on a background thread; the wallpaper plays only that copy | No audio is decoded; the original can be moved or deleted; no lasting permission is held; no file is opened on the main thread |
-| Import stores a clip with a rotation flag upright first (`ClipRotator`): each frame is decoded, turned in memory (`PlaneTurn`) and encoded again as H.264, with the platform's own decoder and encoder | Direct output shows rotated clips distorted, and phone cameras store portrait recordings this way. Upstream's renderer corrected it with OpenGL while playing; here it is done once, at import. |
-| Import warns about 10-bit, oversized and fast clips | They cost battery or risk a freeze |
+| Import stores a clip with a rotation flag upright first (`ClipConverter`, at first `ClipRotator`): each frame is decoded, turned in memory (`PlaneTurn`) and encoded again as H.264, with the platform's own decoder and encoder | Direct output shows rotated clips distorted, and phone cameras store portrait recordings this way. Upstream's renderer corrected it with OpenGL while playing; here it is done once, at import. |
+| Import converts 10-bit, oversized and fast clips, in the same pass that turns a clip upright (`ClipConverter`, rule `ClipRules.conversion`): from 45 frames per second on, one frame in two or more is kept; a picture with more pixels than the screen is made smaller by averaging (`PlaneScale`); the decoder is asked for 8-bit pictures, and for the ordinary range if the clip is high dynamic range. A clip that cannot be converted is stored as it is, with a line that says so. At first import only warned and printed an ffmpeg command | They cost battery or risk a freeze, and nobody converts a file on a computer before choosing it on a phone |
 | Import keeps one small frame of the clip; the wallpaper answers Android's question for its colours from it (`onComputeColors`) | The system's colour theme and the text over the wallpaper can follow the clip |
 | Clips shorter than 5 seconds are stored as repeats of at least 10 seconds | Every restart of a loop holds the picture for a frame or two |
 | Import leaves out a short black ending (at most three frames and 200 ms, straight after a picture as bright as half a second before; `ClipRules.trailingBlack`). For a video the copy stops at the first sample, in file order, shown at or after it (`ClipRules.samplesToKeep`); a GIF is converted without those frames. The settings screen says how many frames went. | Some files end on a black frame that is not part of the picture; it showed as a blink at every restart |
@@ -71,12 +71,17 @@ standard library, and play one muted, looping clip at the lowest battery cost th
 
 - **A GIF with a single frame is refused**, as are GIFs over 50 MB, over 2,000 frames or with a canvas over
   4 million pixels. Transparent areas become black.
-- **A clip stored sideways with a rotation flag is encoded again when it is chosen**, to store it upright.
-  That takes a little less than the clip's own length on a Pixel 9a (about 15 seconds for 20 seconds of
-  1080 × 1920 video with the release build; three times as long with the debug build) and costs a little
-  quality (about 50 dB against the original on a test pattern at 12 Mbit/s). A sideways clip that is
-  10-bit, or needs more than three minutes of work, is refused; store it upright on a computer, for example
-  with `ffmpeg -i in.mp4 -pix_fmt yuv420p -c:v libx264 -an out.mp4`.
+- **A clip that is stored sideways, is 10-bit, has more pixels than the screen or has 45 frames per second
+  or more is encoded again when it is chosen.** On a Pixel 9a with the release build that takes about 8
+  seconds for 20 seconds of sideways 1080 × 1920 video, 11 seconds for 10 seconds at 60 frames per second,
+  7 seconds for 5 seconds of 4K, and 12 seconds for 5 seconds of sideways 10-bit 4K at 60 frames per second
+  (several times as long with the debug build). It costs a little quality: 48 to 51 dB against the
+  original on test patterns, at up to 16 Mbit/s.
+- **A conversion that takes more than three minutes is given up.** The clip is then stored as it is, with a
+  line that says so; a sideways one is refused. The same happens to high-dynamic-range video that the
+  phone's decoder does not give in the ordinary range (on a Pixel 9a: HLG is given, a PQ test file was not).
+- **Between 30 and 45 frames per second nothing is left out**, and a GIF is neither thinned out nor made
+  smaller; the app says that such a clip costs battery.
 - **The frame count is used to notice a stall only for clips of 20 frames per second or more.** The count
   Android gives is of decoded frames; on a GIF with one frame per second it stood still for more than two
   seconds on a healthy player. Slower clips are watched by their playback position alone.
@@ -113,8 +118,8 @@ screenshots). It describes upstream's app and its features, and this fork is not
 
 `GifDecoder.kt` gained limits on the frame count and on the pixels of all frames together, and
 `GifDecoderTest.kt` tests for them and for randomly damaged files. `GifFiles.kt` changed only in its package
-line. New: `PlaybackRule.kt`, `StallRule.kt`, `ClipRules.kt`, `ClipImporter.kt`, `ClipRotator.kt`, `PlaneTurn.kt`,
-`GifConverter.kt` and the tests `PlaybackRuleTest.kt`, `StallRuleTest.kt`, `PlaneTurnTest.kt` and
+line. New: `PlaybackRule.kt`, `StallRule.kt`, `ClipRules.kt`, `ClipImporter.kt`, `ClipConverter.kt`, `PlaneTurn.kt`, `PlaneScale.kt`,
+`GifConverter.kt` and the tests `PlaybackRuleTest.kt`, `StallRuleTest.kt`, `PlaneTurnTest.kt`, `PlaneScaleTest.kt` and
 `ClipRulesTest.kt`. All Kotlin files moved
 from the package `io.github.codeg0blin.videowallpaper` to `io.github.hervad.idleframe`.
 
