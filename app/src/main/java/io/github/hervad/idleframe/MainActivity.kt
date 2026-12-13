@@ -86,7 +86,8 @@ class MainActivity : Activity() {
 
             override fun onSurfaceTextureUpdated(texture: SurfaceTexture) = Unit
         }
-        previewFrame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> fitPreview() }
+        // After the layout pass that gave the room its size, not in the middle of it.
+        previewFrame.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> previewFrame.post { fitPreview() } }
         wallpaperStateText = findViewById(R.id.wallpaperStateText)
         pickButton = findViewById(R.id.pickButton)
         setWallpaperButton = findViewById(R.id.setWallpaperButton)
